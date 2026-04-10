@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
+import uuid
 
 from .lifecycle import start_instance, status_instance, stop_instance
 from .runtime import resolve_runtime_config
@@ -65,35 +67,52 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _kv_pairs(data: dict[str, object]) -> str:
+    keys = ("path", "bytes", "lines", "cols", "port", "pid", "profile", "host")
+    parts: list[str] = []
+    for k in keys:
+        if k in data and data[k] is not None:
+            v = str(data[k]).replace(" ", "_")
+            parts.append(f"{k}={v}")
+    return " ".join(parts)
+
+
 def _compact_human(payload: dict[str, object]) -> None:
     prefix = "OK" if payload.get("ok") else "ERR"
-    code = payload.get("code")
-    message = payload.get("message")
+    code = str(payload.get("code") or "UNKNOWN")
+    message = str(payload.get("message") or "")
     hint = payload.get("hint")
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
 
-    line = f"{prefix} {code} {message}"
+    if payload.get("ok"):
+        kv = _kv_pairs(data)
+        line = f"{prefix} {code}"
+        if kv:
+            line += f" {kv}"
+        elif message:
+            line += f" {message}"
+    else:
+        line = f"{prefix} {code} {message}".strip()
+
     if hint:
         line += f' hint="{hint}"'
+
     print(line)
 
 
 def _verbose_human(payload: dict[str, object]) -> None:
     _compact_human(payload)
 
-    data = payload.get("data") or {}
-    if isinstance(data, dict):
-        runtime = data.get("runtime")
-        if isinstance(runtime, dict):
-            resolved = runtime.get("resolved", {})
-            print(f"  profile={runtime.get('profile')}")
-            print(f"  app={runtime.get('nvim_appname')}")
-            for k in ("config_dir", "data_dir", "state_dir", "cache_dir", "runtime_dir", "instances_dir", "logs_dir"):
-                if k in resolved:
-                    print(f"  {k}={resolved[k]}")
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    if data:
+        for k, v in data.items():
+            print(f"  {k}={v}")
 
-        for k in ("pid", "host", "port", "log_file", "started_at", "path", "bytes", "lines", "cols"):
-            if k in data:
-                print(f"  {k}={data[k]}")
+    debug = payload.get("debug") if isinstance(payload.get("debug"), dict) else {}
+    if debug:
+        print("  -- debug --")
+        for k, v in debug.items():
+            print(f"  {k}={v}")
 
 
 def _render_output(args, payload: dict[str, object]) -> None:
@@ -107,12 +126,52 @@ def _render_output(args, payload: dict[str, object]) -> None:
         _compact_human(payload)
 
 
-def _attach_runtime(payload: dict[str, object], runtime_dict: dict[str, object], command: str) -> dict[str, object]:
-    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
-    merged = {"command": command, "runtime": runtime_dict}
-    merged.update(data)
-    payload["data"] = merged
-    return payload
+def _build_envelope(
+    base_payload: dict[str, object],
+    *,
+    args,
+    run_id: str,
+    command_label: str,
+    runtime_dict: dict[str, object],
+    duration_ms: int,
+) -> dict[str, object]:
+    data = base_payload.get("data") if isinstance(base_payload.get("data"), dict) else {}
+
+    envelope: dict[str, object] = {
+        "ok": bool(base_payload.get("ok", False)),
+        "code": base_payload.get("code") or "INTERNAL_ERROR",
+        "message": base_payload.get("message") or "internal error",
+        "hint": base_payload.get("hint"),
+        "data": data,
+        "context": {
+            "run_id": run_id,
+        },
+    }
+
+    if args.json_full:
+        envelope["debug"] = {
+            "command": command_label,
+            "timings_ms": {"total": duration_ms},
+            "resolved_paths": runtime_dict.get("resolved", {}),
+            "env_subset": {
+                "NVIM_APPNAME": runtime_dict.get("nvim_appname"),
+                "XDG_CONFIG_HOME": runtime_dict.get("xdg", {}).get("config_root"),
+                "XDG_DATA_HOME": runtime_dict.get("xdg", {}).get("data_root"),
+                "XDG_STATE_HOME": runtime_dict.get("xdg", {}).get("state_root"),
+                "XDG_CACHE_HOME": runtime_dict.get("xdg", {}).get("cache_root"),
+            },
+            "runtime": runtime_dict,
+        }
+
+    return envelope
+
+
+def _resolve_command_label(args) -> str:
+    if args.command == "snapshot" and getattr(args, "snapshot_command", None):
+        return f"snapshot.{args.snapshot_command}"
+    if args.command == "scenario" and getattr(args, "scenario_command", None):
+        return f"scenario.{args.scenario_command}"
+    return str(args.command)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -123,33 +182,45 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
 
+    started = time.monotonic()
+    run_id = f"{time.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
+
     runtime = resolve_runtime_config(args)
 
     command = args.command
+    command_label = _resolve_command_label(args)
     host = getattr(args, "host", "127.0.0.1")
     port = int(getattr(args, "port", 6670))
 
     if command == "start":
-        payload = start_instance(runtime, host=host, port=port)
+        base = start_instance(runtime, host=host, port=port)
     elif command == "status":
-        payload = status_instance(runtime, host=host, port=port)
+        base = status_instance(runtime, host=host, port=port)
     elif command == "stop":
-        payload = stop_instance(runtime, host=host, port=port)
+        base = stop_instance(runtime, host=host, port=port)
     elif command == "snapshot" and args.snapshot_command == "text":
         current = status_instance(runtime, host=host, port=port)
         if not current.get("ok"):
-            payload = current
+            base = current
         else:
-            payload = capture_text_snapshot(host=host, port=port, out_path=args.out)
+            base = capture_text_snapshot(host=host, port=port, out_path=args.out)
     else:
-        payload = {
+        base = {
             "ok": True,
             "code": "RUNTIME_RESOLVED",
             "message": "runtime isolation resolved",
             "hint": None,
-            "data": {"command": command},
+            "data": {"command": command_label},
         }
 
-    payload = _attach_runtime(payload, runtime.to_dict(), command)
+    duration_ms = int((time.monotonic() - started) * 1000)
+    payload = _build_envelope(
+        base,
+        args=args,
+        run_id=run_id,
+        command_label=command_label,
+        runtime_dict=runtime.to_dict(),
+        duration_ms=duration_ms,
+    )
     _render_output(args, payload)
     return 0 if payload.get("ok") else 1

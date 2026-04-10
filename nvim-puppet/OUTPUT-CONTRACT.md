@@ -8,11 +8,15 @@ Contrat de sortie conçu pour usage IA + humain.
 
 Objectif: lisible instantanément, peu de tokens.
 
+Format:
+- succès: `OK <CODE> <key=value...>` (si données utiles)
+- erreur: `ERR <CODE> <message> hint="..."`
+
 Exemple succès:
-- `OK SNAPSHOT_SAVED path=training/runs/level2.txt bytes=18234`
+- `OK SNAPSHOT_SAVED path=training/runs/level2.txt bytes=18234 lines=24 cols=80`
 
 Exemple erreur:
-- `ERR NVIM_RPC_TIMEOUT Neovim RPC not reachable hint="nvim-puppet start --port 6670"`
+- `ERR NVIM_RPC_TIMEOUT nvim started but rpc did not become reachable in time hint="check logs and try another port"`
 
 ### 1.2 `--json` (machine compact)
 
@@ -27,7 +31,7 @@ Schéma:
   "hint": null,
   "data": {},
   "context": {
-    "run_id": "2026-04-10T12:00:00Z-abc123"
+    "run_id": "20260410T120000Z-abc123ef"
   }
 }
 ```
@@ -37,10 +41,10 @@ Schéma:
 Objectif: inclure contexte technique étendu (stack, timings, paths résolus, checks).
 
 Ajouts typiques:
-- `debug.trace`
 - `debug.timings_ms`
 - `debug.resolved_paths`
 - `debug.env_subset`
+- `debug.runtime`
 
 ### 1.4 `--verbose` (humain enrichi)
 
@@ -77,7 +81,7 @@ Niveaux:
 ## 5) Exemples
 
 ## 5.1 `status` (défaut)
-`OK INSTANCE_RUNNING port=6670 pid=12345 profile=nvim-puppet`
+`OK INSTANCE_RUNNING port=6670 pid=12345 profile=nvim-puppet host=127.0.0.1`
 
 ## 5.2 `status --json`
 ```json
@@ -89,7 +93,8 @@ Niveaux:
   "data": {
     "port": 6670,
     "pid": 12345,
-    "profile": "nvim-puppet"
+    "profile": "nvim-puppet",
+    "host": "127.0.0.1"
   },
   "context": {
     "run_id": "..."
