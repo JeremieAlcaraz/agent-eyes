@@ -148,6 +148,8 @@ def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[d
     if bug_level is not None:
         lab_env["PUPPET_BUG_LEVEL"] = str(bug_level)
 
+    # IMPORTANT: keep terminal app environment untouched (user's wezterm config must still load).
+    # Inject isolation env only for the spawned nvim process via `env KEY=VALUE ... nvim ...`.
     nvim_args = ["nvim", "--listen", f"{host}:{port}"]
     if bug_level is not None:
         fixture_root = Path.cwd() / "training" / "fixtures"
@@ -156,8 +158,8 @@ def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[d
         if fixture.exists():
             nvim_args.append(str(fixture))
 
-    env = os.environ.copy()
-    env.update(lab_env)
+    env_prefix = ["env"] + [f"{k}={v}" for k, v in lab_env.items()]
+    nvim_cmd = env_prefix + nvim_args
 
     term = None
     for cmd in ["wezterm", "ghostty"]:
@@ -171,16 +173,16 @@ def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[d
     try:
         if term == "wezterm":
             proc = subprocess.Popen(
-                ["wezterm", "start", "--"] + nvim_args,
-                env=env,
+                ["wezterm", "start", "--"] + nvim_cmd,
+                env=os.environ.copy(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
         else:
-            open_args = ["open", "-a", "Ghostty", "--args", "-e"] + nvim_args
+            open_args = ["open", "-a", "Ghostty", "--args", "-e"] + nvim_cmd
             proc = subprocess.Popen(
                 open_args,
-                env=env,
+                env=os.environ.copy(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
