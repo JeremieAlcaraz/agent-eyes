@@ -1,0 +1,38 @@
+set shell := ["bash", "-cu"]
+
+host := "127.0.0.1"
+port := "6666"
+
+setup:
+    uv venv .venv
+    uv pip install --python .venv/bin/python pynvim
+
+run-server:
+    nvim --listen {{host}}:{{port}}
+
+run-headless:
+    nvim --headless --listen {{host}}:{{port}}
+
+demo:
+    .venv/bin/python demo_pynvim.py
+
+demo-ai:
+    .venv/bin/python demo_ai_stub.py
+
+demo-ai-pi:
+    .venv/bin/python demo_ai_pi_rpc.py
+
+shell-send:
+    nvim --server {{host}}:{{port}} --remote-send 'iTest shell<Esc>:w<CR>'
+
+capture-rpc-ws6 out="artifacts/nvim-lsp-rpc-ws6.png" ws="6" port="6677":
+    ./scripts/rpc_capture_nvim_ws.sh {{out}} {{ws}} {{port}}
+
+ws6-worker-bootstrap:
+    ./scripts/wezterm_ws6_worker.sh bootstrap
+
+ws6-worker-capture out="artifacts/nvim-lsp-rpc-ws6-wezterm-worker.png":
+    ./scripts/wezterm_ws6_worker.sh capture {{out}}
+
+ws6-worker-cleanup:
+    ./scripts/wezterm_ws6_worker.sh cleanup
