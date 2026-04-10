@@ -5,6 +5,7 @@ import json
 import time
 import uuid
 
+from .doctor import run_doctor
 from .errors import normalize_error_payload
 from .lifecycle import start_instance, status_instance, stop_instance
 from .runtime import resolve_runtime_config
@@ -69,7 +70,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _kv_pairs(data: dict[str, object]) -> str:
-    keys = ("path", "bytes", "lines", "cols", "port", "pid", "profile", "host")
+    keys = (
+        "path",
+        "bytes",
+        "lines",
+        "cols",
+        "port",
+        "pid",
+        "profile",
+        "host",
+        "checks_passed",
+        "checks_failed",
+        "checks_total",
+    )
     parts: list[str] = []
     for k in keys:
         if k in data and data[k] is not None:
@@ -205,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
             base = current
         else:
             base = capture_text_snapshot(host=host, port=port, out_path=args.out)
+    elif command == "doctor":
+        base = run_doctor(runtime, host=host, port=port)
     else:
         base = {
             "ok": True,
