@@ -5,6 +5,7 @@ import json
 
 from .lifecycle import start_instance, status_instance, stop_instance
 from .runtime import resolve_runtime_config
+from .snapshot import capture_text_snapshot
 
 
 def _add_target_options(parser: argparse.ArgumentParser, default_port: int = 6670) -> None:
@@ -48,8 +49,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     snapshot = sub.add_parser("snapshot", help="Snapshot commands")
     snapshot_sub = snapshot.add_subparsers(dest="snapshot_command")
-    snapshot_sub.add_parser("text", help="Capture textual snapshot (placeholder)")
-    snapshot_sub.add_parser("image", help="Capture image snapshot (placeholder)")
+
+    snapshot_text = snapshot_sub.add_parser("text", help="Capture textual snapshot")
+    _add_target_options(snapshot_text)
+    snapshot_text.add_argument("--out", required=True, help="Output file path for text snapshot")
+
+    snapshot_image = snapshot_sub.add_parser("image", help="Capture image snapshot (placeholder)")
+    _add_target_options(snapshot_image)
 
     scenario = sub.add_parser("scenario", help="Scenario commands")
     scenario_sub = scenario.add_subparsers(dest="scenario_command")
@@ -85,7 +91,7 @@ def _verbose_human(payload: dict[str, object]) -> None:
                 if k in resolved:
                     print(f"  {k}={resolved[k]}")
 
-        for k in ("pid", "host", "port", "log_file", "started_at"):
+        for k in ("pid", "host", "port", "log_file", "started_at", "path", "bytes", "lines", "cols"):
             if k in data:
                 print(f"  {k}={data[k]}")
 
@@ -129,6 +135,12 @@ def main(argv: list[str] | None = None) -> int:
         payload = status_instance(runtime, host=host, port=port)
     elif command == "stop":
         payload = stop_instance(runtime, host=host, port=port)
+    elif command == "snapshot" and args.snapshot_command == "text":
+        current = status_instance(runtime, host=host, port=port)
+        if not current.get("ok"):
+            payload = current
+        else:
+            payload = capture_text_snapshot(host=host, port=port, out_path=args.out)
     else:
         payload = {
             "ok": True,
