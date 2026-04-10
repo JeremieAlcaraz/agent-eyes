@@ -170,11 +170,17 @@ def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[d
     if term is None:
         return None, {"error": "no supported terminal found (need wezterm or ghostty)"}
 
+    term_env = os.environ.copy()
+    # Avoid leaking nvim isolation env (or caller custom XDG overrides) into terminal app startup.
+    # The terminal should boot with user defaults; only the child nvim process gets lab_env.
+    for key in ["NVIM_APPNAME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]:
+        term_env.pop(key, None)
+
     try:
         if term == "wezterm":
             proc = subprocess.Popen(
                 ["wezterm", "start", "--"] + nvim_cmd,
-                env=os.environ.copy(),
+                env=term_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -182,7 +188,7 @@ def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[d
             open_args = ["open", "-a", "Ghostty", "--args", "-e"] + nvim_cmd
             proc = subprocess.Popen(
                 open_args,
-                env=os.environ.copy(),
+                env=term_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
