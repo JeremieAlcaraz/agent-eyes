@@ -161,14 +161,29 @@ def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[d
     env_prefix = ["env"] + [f"{k}={v}" for k, v in lab_env.items()]
     nvim_cmd = env_prefix + nvim_args
 
+    forced_term = os.environ.get("NVIM_PUPPET_TERMINAL", "").strip().lower()
+
+    def _term_available(name: str) -> bool:
+        if name == "ghostty":
+            return (
+                subprocess.run(["which", "ghostty"], capture_output=True).returncode == 0
+                or subprocess.run(["open", "-Ra", "Ghostty"], capture_output=True).returncode == 0
+            )
+        if name == "wezterm":
+            return subprocess.run(["which", "wezterm"], capture_output=True).returncode == 0
+        return False
+
+    candidates = [forced_term] if forced_term else ["ghostty", "wezterm"]
+
     term = None
-    for cmd in ["wezterm", "ghostty"]:
-        if subprocess.run(["which", cmd], capture_output=True).returncode == 0:
+    for cmd in candidates:
+        if _term_available(cmd):
             term = cmd
             break
 
     if term is None:
-        return None, {"error": "no supported terminal found (need wezterm or ghostty)"}
+        wanted = forced_term if forced_term else "ghostty or wezterm"
+        return None, {"error": f"no supported terminal found ({wanted})"}
 
     term_env = os.environ.copy()
     # Avoid leaking nvim isolation env (or caller custom XDG overrides) into terminal app startup.
