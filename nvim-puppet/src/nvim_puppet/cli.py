@@ -11,7 +11,7 @@ from .lifecycle import start_instance, status_instance, stop_instance
 from .run import run_interactive
 from .runtime import resolve_runtime_config
 from .scenario import run_scenario
-from .snapshot import capture_text_snapshot
+from .snapshot import capture_image_snapshot, capture_text_snapshot
 
 
 def _add_target_options(parser: argparse.ArgumentParser, default_port: int = 6670) -> None:
@@ -63,8 +63,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_target_options(snapshot_text)
     snapshot_text.add_argument("--out", required=True, help="Output file path for text snapshot")
 
-    snapshot_image = snapshot_sub.add_parser("image", help="Capture image snapshot (placeholder)")
+    snapshot_image = snapshot_sub.add_parser("image", help="Capture image snapshot (PNG, macOS visible only)")
     _add_target_options(snapshot_image)
+    snapshot_image.add_argument("--out", required=True, help="Output file path for image snapshot (PNG)")
 
     scenario = sub.add_parser("scenario", help="Scenario commands")
     scenario_sub = scenario.add_subparsers(dest="scenario_command")
@@ -232,6 +233,13 @@ def main(argv: list[str] | None = None) -> int:
             base = current
         else:
             base = capture_text_snapshot(host=host, port=port, out_path=args.out)
+    elif command == "snapshot" and args.snapshot_command == "image":
+        current = status_instance(runtime, host=host, port=port)
+        if not current.get("ok"):
+            base = current
+        else:
+            pid = int((current.get("data") or {}).get("pid", -1))
+            base = capture_image_snapshot(host=host, port=port, out_path=args.out, pid=pid)
     elif command == "run":
         base = run_interactive(
             runtime,
