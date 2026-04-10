@@ -36,3 +36,19 @@ ws6-worker-capture out="artifacts/nvim-lsp-rpc-ws6-wezterm-worker.png":
 
 ws6-worker-cleanup:
     ./scripts/wezterm_ws6_worker.sh cleanup
+
+# ---- isolated kickstart-puppet debug lab ----
+kickstart-app := "kickstart-puppet"
+kickstart-port := "6670"
+
+kickstart-run:
+    bash -lc 'bug="${BUG_LEVEL:-1}"; port="${PORT:-{{kickstart-port}}}"; NVIM_APPNAME={{kickstart-app}} XDG_CONFIG_HOME="$PWD/nvim" XDG_DATA_HOME="$PWD/.state/{{kickstart-app}}/data" XDG_STATE_HOME="$PWD/.state/{{kickstart-app}}/state" XDG_CACHE_HOME="$PWD/.state/{{kickstart-app}}/cache" PUPPET_BUG_LEVEL="$bug" nvim --listen {{host}}:"$port"'
+
+kickstart-headless:
+    bash -lc 'bug="${BUG_LEVEL:-1}"; port="${PORT:-{{kickstart-port}}}"; NVIM_APPNAME={{kickstart-app}} XDG_CONFIG_HOME="$PWD/nvim" XDG_DATA_HOME="$PWD/.state/{{kickstart-app}}/data" XDG_STATE_HOME="$PWD/.state/{{kickstart-app}}/state" XDG_CACHE_HOME="$PWD/.state/{{kickstart-app}}/cache" PUPPET_BUG_LEVEL="$bug" nvim --headless --listen {{host}}:"$port"'
+
+kickstart-snapshot:
+    bash -lc 'port="${PORT:-{{kickstart-port}}}"; out="${OUT:-training/runs/snapshot.txt}"; .venv/bin/python training/scripts/headless_text_snapshot.py --host {{host}} --port "$port" --out "$out"'
+
+kickstart-stop:
+    bash -lc 'port="${PORT:-{{kickstart-port}}}"; pids=$(lsof -ti tcp:"$port" || true); if [ -n "$pids" ]; then kill $pids; echo "stopped: $pids"; else echo "nothing on port $port"; fi'

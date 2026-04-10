@@ -20,6 +20,9 @@ node_modules/
 # Logs
 *.log
 
+# Local isolated nvim runtime for training
+.state/kickstart-puppet/
+
 # IDE
 .idea/
 .vscode/
