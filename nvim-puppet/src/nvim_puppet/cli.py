@@ -63,9 +63,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_target_options(snapshot_text)
     snapshot_text.add_argument("--out", required=True, help="Output file path for text snapshot")
 
-    snapshot_image = snapshot_sub.add_parser("image", help="Capture image snapshot (PNG, macOS visible only)")
+    snapshot_image = snapshot_sub.add_parser("image", help="Capture image snapshot (PNG, uses peekaboo)")
     _add_target_options(snapshot_image)
     snapshot_image.add_argument("--out", required=True, help="Output file path for image snapshot (PNG)")
+    snapshot_image.add_argument("--bug-level", type=int, choices=[1, 2, 3], help="Auto-launch visible nvim with this bug level if no instance running")
 
     scenario = sub.add_parser("scenario", help="Scenario commands")
     scenario_sub = scenario.add_subparsers(dest="scenario_command")
@@ -235,11 +236,10 @@ def main(argv: list[str] | None = None) -> int:
             base = capture_text_snapshot(host=host, port=port, out_path=args.out)
     elif command == "snapshot" and args.snapshot_command == "image":
         current = status_instance(runtime, host=host, port=port)
-        if not current.get("ok"):
-            base = current
-        else:
-            pid = int((current.get("data") or {}).get("pid", -1))
-            base = capture_image_snapshot(host=host, port=port, out_path=args.out, pid=pid)
+        pid = int((current.get("data") or {}).get("pid", -1)) if current.get("ok") else None
+        bug_level_raw = getattr(args, "bug_level", None)
+        bug_level = int(bug_level_raw) if bug_level_raw is not None else None
+        base = capture_image_snapshot(host=host, port=port, out_path=args.out, pid=pid, bug_level=bug_level)
     elif command == "run":
         base = run_interactive(
             runtime,

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
+import socket
 import subprocess
+import time
 from pathlib import Path
 
 from .errors import error_payload
@@ -88,99 +91,205 @@ return {text = table.concat(lines, "\\n"), lines = max_lines, cols = max_cols}
     }
 
 
-def _find_window_id_for_pid(pid: int) -> int | None:
+def _rpc_reachable(host: str, port: int, timeout: float = 0.3) -> bool:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _wait_for_rpc(host: str, port: int, timeout_s: float = 8.0) -> bool:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if _rpc_reachable(host, port):
+            return True
+        time.sleep(0.15)
+    return False
+
+
+def _run_peekaboo(args: list[str]) -> tuple[bool, dict[str, object]]:
     try:
         result = subprocess.run(
-            [
-                "osascript", "-e",
-                f'tell application "System Events" to get id of every window of every process whose unix id is {pid}',
-            ],
+            ["peekaboo"] + args + ["--json"],
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=15,
         )
-    except Exception:
-        return None
-
-    if result.returncode != 0 or not result.stdout.strip():
-        return None
+    except FileNotFoundError:
+        return False, {"error": "peekaboo not found in PATH"}
+    except Exception as exc:
+        return False, {"error": str(exc)}
 
     try:
-        raw = result.stdout.strip()
-        if not raw:
-            return None
-        first = raw.split(",")[0].strip()
-        return int(first)
-    except (ValueError, IndexError):
-        return None
+        parsed = json.loads(result.stdout)
+    except Exception:
+        return False, {"error": f"peekaboo returned non-JSON: {result.stdout[:200]}"}
+
+    if not parsed.get("success"):
+        err = parsed.get("error", {})
+        return False, {"error": err.get("message", str(err))}
+
+    return True, parsed.get("data", {})
 
 
-def capture_image_snapshot(host: str, port: int, out_path: str, pid: int | None = None) -> dict[str, object]:
+def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[dict[str, object] | None, dict[str, object]]:
+    lab_env = {
+        "NVIM_APPNAME": "kickstart-puppet",
+        "XDG_CONFIG_HOME": str((Path.cwd() / "nvim").resolve()),
+        "XDG_DATA_HOME": str((Path.cwd() / ".state" / "kickstart-puppet" / "data").resolve()),
+        "XDG_STATE_HOME": str((Path.cwd() / ".state" / "kickstart-puppet" / "state").resolve()),
+        "XDG_CACHE_HOME": str((Path.cwd() / ".state" / "kickstart-puppet" / "cache").resolve()),
+    }
+    if bug_level is not None:
+        lab_env["PUPPET_BUG_LEVEL"] = str(bug_level)
+
+    nvim_args = ["nvim", "--listen", f"{host}:{port}"]
+    if bug_level is not None:
+        fixture_root = Path.cwd() / "training" / "fixtures"
+        fixture_map = {1: "level1/broken_runtime.lua", 2: "level2/completion_overlay.lua", 3: "level3/statusline_drift.lua"}
+        fixture = fixture_root / fixture_map.get(bug_level, "")
+        if fixture.exists():
+            nvim_args.append(str(fixture))
+
+    env = os.environ.copy()
+    env.update(lab_env)
+
+    term = None
+    for cmd in ["wezterm", "ghostty"]:
+        if subprocess.run(["which", cmd], capture_output=True).returncode == 0:
+            term = cmd
+            break
+
+    if term is None:
+        return None, {"error": "no supported terminal found (need wezterm or ghostty)"}
+
+    try:
+        if term == "wezterm":
+            proc = subprocess.Popen(
+                ["wezterm", "start", "--"] + nvim_args,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        else:
+            open_args = ["open", "-a", "Ghostty", "--args", "-e"] + nvim_args
+            proc = subprocess.Popen(
+                open_args,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+    except Exception as exc:
+        return None, {"error": f"failed to launch terminal: {exc}"}
+
+    if not _wait_for_rpc(host, port):
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        return None, {"error": "nvim started but RPC did not become reachable in time"}
+
+    return {
+        "terminal_pid": proc.pid,
+        "terminal": term,
+        "host": host,
+        "port": port,
+    }, {}
+
+
+def _kill_tree(pid: int) -> None:
+    try:
+        subprocess.run(["pkill", "-P", str(pid)], capture_output=True, timeout=3)
+    except Exception:
+        pass
+    try:
+        os.kill(pid, 9)
+    except Exception:
+        pass
+
+
+def capture_image_snapshot(
+    host: str,
+    port: int,
+    out_path: str,
+    *,
+    pid: int | None = None,
+    bug_level: int | None = None,
+) -> dict[str, object]:
     out = Path(out_path).expanduser()
     if not out.is_absolute():
         out = Path.cwd() / out
     out = out.resolve()
-
     if not str(out).endswith(".png"):
         out = out.with_suffix(".png")
 
-    if pid is None or pid <= 0:
+    # Check if peekaboo is available
+    if subprocess.run(["which", "peekaboo"], capture_output=True).returncode != 0:
         return error_payload(
             code="SNAPSHOT_IMAGE_FAILED",
-            message="no valid pid provided for image capture",
-            hint="image capture requires a visible (non-headless) nvim instance with a known pid",
-            data={"host": host, "port": port},
+            message="peekaboo is not installed",
+            hint="install peekaboo: brew install steipete/tap/peekaboo",
+            data={"backend": "peekaboo"},
         )
 
-    window_id = _find_window_id_for_pid(pid)
-    if window_id is None:
-        return error_payload(
-            code="SNAPSHOT_IMAGE_FAILED",
-            message="could not find terminal window for nvim process",
-            hint="ensure nvim is running in a visible terminal (not headless) and retry",
-            data={"pid": pid, "host": host, "port": port},
-        )
+    # Check if nvim instance is reachable
+    owns_instance = False
+    session = None
 
-    try:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        result = subprocess.run(
-            ["screencapture", "-l", str(window_id), "-o", str(out)],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except FileNotFoundError:
-        return error_payload(
-            code="SNAPSHOT_IMAGE_FAILED",
-            message="screencapture not found (macOS only)",
-            hint="image capture is only supported on macOS",
-            data={"backend": "screencapture"},
-        )
-    except Exception as exc:
-        return error_payload(
-            code="SNAPSHOT_IMAGE_FAILED",
-            message="screencapture failed",
-            hint="check permissions (Screen Recording) and retry",
-            data={"backend": "screencapture", "error": str(exc)},
-        )
+    if not _rpc_reachable(host, port):
+        if bug_level is None:
+            return error_payload(
+                code="NVIM_RPC_CONNECT_FAILED",
+                message="no nvim instance found on target port and no --bug-level provided",
+                hint="start an instance first, or use --bug-level to auto-launch a visible session",
+                data={"host": host, "port": port},
+            )
+        session, err = _launch_visible_nvim(host, port, bug_level)
+        if session is None:
+            return error_payload(
+                code="SNAPSHOT_IMAGE_FAILED",
+                message="failed to launch visible nvim session",
+                hint="ensure wezterm or ghostty is installed and retry",
+                data={"host": host, "port": port, **err},
+            )
+        owns_instance = True
 
-    if result.returncode != 0:
+    # Small delay to ensure screen is fully rendered
+    time.sleep(0.5)
+
+    # Capture screen
+    ok, data = _run_peekaboo(["image", "--mode", "screen", "--screen-index", "0", "--path", str(out), "--format", "png"])
+    if not ok:
+        if owns_instance and session:
+            _kill_tree(session["terminal_pid"])
         return error_payload(
             code="SNAPSHOT_IMAGE_FAILED",
-            message="screencapture returned non-zero",
-            hint="check Screen Recording permissions in System Settings > Privacy & Security",
-            data={"backend": "screencapture", "stderr": result.stderr.strip(), "window_id": window_id},
+            message="peekaboo screen capture failed",
+            hint="check peekaboo permissions (Screen Recording in System Settings)",
+            data={"backend": "peekaboo", **data},
         )
 
     if not out.exists() or out.stat().st_size == 0:
+        if owns_instance and session:
+            _kill_tree(session["terminal_pid"])
         return error_payload(
             code="SNAPSHOT_IMAGE_FAILED",
-            message="screencapture produced no output file",
-            hint="check permissions and ensure the terminal window is visible",
-            data={"path": str(out), "window_id": window_id},
+            message="screen capture produced no output file",
+            hint="check peekaboo setup and screen recording permissions",
+            data={"path": str(out)},
         )
 
     byte_count = out.stat().st_size
+
+    # Cleanup if we created the instance
+    if owns_instance and session:
+        _kill_tree(session["terminal_pid"])
+
     return {
         "ok": True,
         "code": "SNAPSHOT_SAVED",
@@ -189,11 +298,10 @@ def capture_image_snapshot(host: str, port: int, out_path: str, pid: int | None 
         "data": {
             "path": str(out),
             "bytes": byte_count,
-            "backend": "screencapture",
-            "target": "window",
-            "window_id": window_id,
-            "pid": pid,
+            "backend": "peekaboo",
+            "target": "screen",
             "host": host,
             "port": port,
+            "owns_instance": owns_instance,
         },
     }
