@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import json
+
+from .runtime import resolve_runtime_config
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -9,9 +12,16 @@ def build_parser() -> argparse.ArgumentParser:
         description="AI-first CLI for isolated Neovim debug workflows (scaffold v1)",
     )
 
-    parser.add_argument("--json", action="store_true", help="Output compact JSON (placeholder)")
-    parser.add_argument("--json-full", action="store_true", help="Output full JSON debug context (placeholder)")
-    parser.add_argument("--verbose", action="store_true", help="Verbose human logs (placeholder)")
+    parser.add_argument("--json", action="store_true", help="Output compact JSON")
+    parser.add_argument("--json-full", action="store_true", help="Output full JSON debug context")
+    parser.add_argument("--verbose", action="store_true", help="Verbose human logs")
+
+    parser.add_argument("--profile", default="nvim-puppet", help="Isolated runtime profile name (default: nvim-puppet)")
+    parser.add_argument("--nvim-appname", help="Override NVIM_APPNAME (defaults to profile)")
+    parser.add_argument("--xdg-config-home", help="Override XDG_CONFIG_HOME root")
+    parser.add_argument("--xdg-data-home", help="Override XDG_DATA_HOME root")
+    parser.add_argument("--xdg-state-home", help="Override XDG_STATE_HOME root")
+    parser.add_argument("--xdg-cache-home", help="Override XDG_CACHE_HOME root")
 
     sub = parser.add_subparsers(dest="command")
 
@@ -31,6 +41,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _print_human(args, payload: dict[str, object]) -> None:
+    runtime = payload["data"]["runtime"]
+    print(
+        "OK RUNTIME_RESOLVED "
+        f"command={payload['data']['command']} "
+        f"profile={runtime['profile']} "
+        f"app={runtime['nvim_appname']}"
+    )
+
+    if args.verbose:
+        resolved = runtime["resolved"]
+        print(f"  config_dir={resolved['config_dir']}")
+        print(f"  data_dir={resolved['data_dir']}")
+        print(f"  state_dir={resolved['state_dir']}")
+        print(f"  cache_dir={resolved['cache_dir']}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -39,5 +66,21 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
 
-    print(f"OK CLI_SCAFFOLD command={args.command}")
+    runtime = resolve_runtime_config(args)
+    payload = {
+        "ok": True,
+        "code": "RUNTIME_RESOLVED",
+        "message": "runtime isolation resolved",
+        "hint": None,
+        "data": {
+            "command": args.command,
+            "runtime": runtime.to_dict(),
+        },
+    }
+
+    if args.json or args.json_full:
+        print(json.dumps(payload, indent=2 if args.json_full else None, ensure_ascii=False))
+    else:
+        _print_human(args, payload)
+
     return 0
