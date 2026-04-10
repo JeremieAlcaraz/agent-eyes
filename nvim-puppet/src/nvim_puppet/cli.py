@@ -3,7 +3,13 @@ from __future__ import annotations
 import argparse
 import json
 
+from .lifecycle import start_instance, status_instance, stop_instance
 from .runtime import resolve_runtime_config
+
+
+def _add_target_options(parser: argparse.ArgumentParser, default_port: int = 6670) -> None:
+    parser.add_argument("--host", default="127.0.0.1", help="RPC host (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=default_port, help=f"RPC port (default: {default_port})")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -25,8 +31,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command")
 
-    for name in ("start", "status", "stop", "run", "doctor"):
-        sub.add_parser(name, help=f"{name} command (placeholder)")
+    start = sub.add_parser("start", help="Start isolated headless nvim instance")
+    _add_target_options(start)
+
+    status = sub.add_parser("status", help="Show instance status")
+    _add_target_options(status)
+
+    stop = sub.add_parser("stop", help="Stop isolated instance")
+    _add_target_options(stop)
+
+    run = sub.add_parser("run", help="run command (placeholder)")
+    _add_target_options(run)
+
+    doctor = sub.add_parser("doctor", help="doctor command (placeholder)")
+    _add_target_options(doctor)
 
     snapshot = sub.add_parser("snapshot", help="Snapshot commands")
     snapshot_sub = snapshot.add_subparsers(dest="snapshot_command")
@@ -41,21 +59,54 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _print_human(args, payload: dict[str, object]) -> None:
-    runtime = payload["data"]["runtime"]
-    print(
-        "OK RUNTIME_RESOLVED "
-        f"command={payload['data']['command']} "
-        f"profile={runtime['profile']} "
-        f"app={runtime['nvim_appname']}"
-    )
+def _compact_human(payload: dict[str, object]) -> None:
+    prefix = "OK" if payload.get("ok") else "ERR"
+    code = payload.get("code")
+    message = payload.get("message")
+    hint = payload.get("hint")
+
+    line = f"{prefix} {code} {message}"
+    if hint:
+        line += f' hint="{hint}"'
+    print(line)
+
+
+def _verbose_human(payload: dict[str, object]) -> None:
+    _compact_human(payload)
+
+    data = payload.get("data") or {}
+    if isinstance(data, dict):
+        runtime = data.get("runtime")
+        if isinstance(runtime, dict):
+            resolved = runtime.get("resolved", {})
+            print(f"  profile={runtime.get('profile')}")
+            print(f"  app={runtime.get('nvim_appname')}")
+            for k in ("config_dir", "data_dir", "state_dir", "cache_dir", "runtime_dir", "instances_dir", "logs_dir"):
+                if k in resolved:
+                    print(f"  {k}={resolved[k]}")
+
+        for k in ("pid", "host", "port", "log_file", "started_at"):
+            if k in data:
+                print(f"  {k}={data[k]}")
+
+
+def _render_output(args, payload: dict[str, object]) -> None:
+    if args.json or args.json_full:
+        print(json.dumps(payload, indent=2 if args.json_full else None, ensure_ascii=False))
+        return
 
     if args.verbose:
-        resolved = runtime["resolved"]
-        print(f"  config_dir={resolved['config_dir']}")
-        print(f"  data_dir={resolved['data_dir']}")
-        print(f"  state_dir={resolved['state_dir']}")
-        print(f"  cache_dir={resolved['cache_dir']}")
+        _verbose_human(payload)
+    else:
+        _compact_human(payload)
+
+
+def _attach_runtime(payload: dict[str, object], runtime_dict: dict[str, object], command: str) -> dict[str, object]:
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    merged = {"command": command, "runtime": runtime_dict}
+    merged.update(data)
+    payload["data"] = merged
+    return payload
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -67,20 +118,26 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     runtime = resolve_runtime_config(args)
-    payload = {
-        "ok": True,
-        "code": "RUNTIME_RESOLVED",
-        "message": "runtime isolation resolved",
-        "hint": None,
-        "data": {
-            "command": args.command,
-            "runtime": runtime.to_dict(),
-        },
-    }
 
-    if args.json or args.json_full:
-        print(json.dumps(payload, indent=2 if args.json_full else None, ensure_ascii=False))
+    command = args.command
+    host = getattr(args, "host", "127.0.0.1")
+    port = int(getattr(args, "port", 6670))
+
+    if command == "start":
+        payload = start_instance(runtime, host=host, port=port)
+    elif command == "status":
+        payload = status_instance(runtime, host=host, port=port)
+    elif command == "stop":
+        payload = stop_instance(runtime, host=host, port=port)
     else:
-        _print_human(args, payload)
+        payload = {
+            "ok": True,
+            "code": "RUNTIME_RESOLVED",
+            "message": "runtime isolation resolved",
+            "hint": None,
+            "data": {"command": command},
+        }
 
-    return 0
+    payload = _attach_runtime(payload, runtime.to_dict(), command)
+    _render_output(args, payload)
+    return 0 if payload.get("ok") else 1

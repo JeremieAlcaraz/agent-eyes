@@ -29,6 +29,18 @@ class RuntimeConfig:
     def cache_dir(self) -> Path:
         return self.xdg_cache_root / self.nvim_appname
 
+    @property
+    def runtime_dir(self) -> Path:
+        return self.state_dir / "runtime"
+
+    @property
+    def instances_dir(self) -> Path:
+        return self.runtime_dir / "instances"
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.runtime_dir / "logs"
+
     def to_env(self) -> dict[str, str]:
         return {
             "NVIM_APPNAME": self.nvim_appname,
@@ -53,5 +65,8 @@ class RuntimeConfig:
                 "data_dir": str(self.data_dir),
                 "state_dir": str(self.state_dir),
                 "cache_dir": str(self.cache_dir),
+                "runtime_dir": str(self.runtime_dir),
+                "instances_dir": str(self.instances_dir),
+                "logs_dir": str(self.logs_dir),
             },
         }
