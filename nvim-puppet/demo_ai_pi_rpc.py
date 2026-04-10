@@ -68,9 +68,14 @@ def main():
     proc = start_pi_rpc()
 
     prompt = (
-        "Transforme le texte ci-dessous et renvoie uniquement le texte final, "
-        "sans markdown ni explication.\n\n"
-        f"---\n{original}\n---"
+        "Tu es un éditeur-rédacteur. Réécris et améliore le texte ci-dessous.\n"
+        "Contraintes strictes:\n"
+        "- Garde la langue d'origine (français si le texte est en français).\n"
+        "- Préserve toutes les informations importantes, ne supprime pas de contenu utile.\n"
+        "- Corrige orthographe, grammaire et clarté.\n"
+        "- Structure proprement avec des phrases courtes (et puces seulement si pertinent).\n"
+        "- Renvoie UNIQUEMENT le texte final, sans markdown, sans titre ajouté, sans explication.\n\n"
+        f"Texte source:\n{original}\n"
     )
 
     send(proc, {"type": "prompt", "message": prompt})
