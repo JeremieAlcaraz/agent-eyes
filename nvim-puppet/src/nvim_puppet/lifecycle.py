@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .config import RuntimeConfig
+from .errors import error_payload
 
 
 def _instance_key(host: str, port: int) -> str:
@@ -116,15 +117,22 @@ def start_instance(runtime: RuntimeConfig, host: str, port: int) -> dict[str, ob
             }
 
         if pid > 0 and _pid_alive(pid) and not _rpc_reachable(host, port):
-            return {
-                "ok": False,
-                "code": "NVIM_RPC_CONNECT_FAILED",
-                "message": "process exists but RPC is not reachable",
-                "hint": "run stop, then start again",
-                "data": previous,
-            }
+            return error_payload(
+                code="NVIM_RPC_CONNECT_FAILED",
+                message="process exists but RPC is not reachable",
+                hint="run stop, then start again",
+                data=previous,
+            )
 
         _remove_instance(state_file)
+
+    if _rpc_reachable(host, port):
+        return error_payload(
+            code="PORT_IN_USE",
+            message="requested rpc port is already in use",
+            hint="choose another --port or stop the conflicting process",
+            data={"host": host, "port": port},
+        )
 
     cmd = ["nvim", "--headless", "--listen", f"{host}:{port}"]
     log_file = _log_file(runtime, host, port)
@@ -136,34 +144,31 @@ def start_instance(runtime: RuntimeConfig, host: str, port: int) -> dict[str, ob
         with log_file.open("ab") as out:
             proc = subprocess.Popen(cmd, stdout=out, stderr=out, env=env, cwd=os.getcwd())
     except FileNotFoundError:
-        return {
-            "ok": False,
-            "code": "NVIM_BINARY_NOT_FOUND",
-            "message": "nvim binary not found",
-            "hint": "install neovim and ensure it is available in PATH",
-            "data": {"command": cmd},
-        }
+        return error_payload(
+            code="NVIM_BINARY_NOT_FOUND",
+            message="nvim binary not found",
+            hint="install neovim and ensure it is available in PATH",
+            data={"command": cmd},
+        )
     except Exception as exc:
-        return {
-            "ok": False,
-            "code": "NVIM_START_FAILED",
-            "message": "failed to start nvim",
-            "hint": "retry with --json-full for details",
-            "data": {"error": str(exc), "command": cmd},
-        }
+        return error_payload(
+            code="NVIM_START_FAILED",
+            message="failed to start nvim",
+            hint="retry with --json-full for details",
+            data={"error": str(exc), "command": cmd},
+        )
 
     if not _wait_for_rpc(host, port):
         try:
             proc.terminate()
         except Exception:
             pass
-        return {
-            "ok": False,
-            "code": "NVIM_RPC_TIMEOUT",
-            "message": "nvim started but rpc did not become reachable in time",
-            "hint": "check logs and try another port",
-            "data": {"log_file": str(log_file), "host": host, "port": port},
-        }
+        return error_payload(
+            code="NVIM_RPC_TIMEOUT",
+            message="nvim started but rpc did not become reachable in time",
+            hint="check logs and try another port",
+            data={"log_file": str(log_file), "host": host, "port": port},
+        )
 
     state = _build_state(runtime, host, port, proc.pid, log_file)
     _write_instance(state_file, state)
@@ -182,13 +187,12 @@ def status_instance(runtime: RuntimeConfig, host: str, port: int) -> dict[str, o
     state = _read_instance(state_file)
 
     if not state:
-        return {
-            "ok": False,
-            "code": "NVIM_INSTANCE_NOT_FOUND",
-            "message": "no instance metadata found",
-            "hint": "run start first",
-            "data": {"state_file": str(state_file)},
-        }
+        return error_payload(
+            code="NVIM_INSTANCE_NOT_FOUND",
+            message="no instance metadata found",
+            hint="run start first",
+            data={"state_file": str(state_file)},
+        )
 
     pid = int(state.get("pid", -1))
     alive = pid > 0 and _pid_alive(pid)
@@ -204,22 +208,20 @@ def status_instance(runtime: RuntimeConfig, host: str, port: int) -> dict[str, o
         }
 
     if alive and not rpc_ok:
-        return {
-            "ok": False,
-            "code": "NVIM_RPC_CONNECT_FAILED",
-            "message": "process is alive but rpc endpoint is unreachable",
-            "hint": "run stop then start to recover",
-            "data": {**state, "alive": True, "rpc_reachable": False},
-        }
+        return error_payload(
+            code="NVIM_RPC_CONNECT_FAILED",
+            message="process is alive but rpc endpoint is unreachable",
+            hint="run stop then start to recover",
+            data={**state, "alive": True, "rpc_reachable": False},
+        )
 
     _remove_instance(state_file)
-    return {
-        "ok": False,
-        "code": "NVIM_INSTANCE_NOT_FOUND",
-        "message": "stale instance metadata removed",
-        "hint": "run start to create a new instance",
-        "data": {**state, "alive": False, "rpc_reachable": False},
-    }
+    return error_payload(
+        code="NVIM_INSTANCE_NOT_FOUND",
+        message="stale instance metadata removed",
+        hint="run start to create a new instance",
+        data={**state, "alive": False, "rpc_reachable": False},
+    )
 
 
 def stop_instance(runtime: RuntimeConfig, host: str, port: int) -> dict[str, object]:
@@ -255,6 +257,14 @@ def stop_instance(runtime: RuntimeConfig, host: str, port: int) -> dict[str, obj
                 os.kill(pid, signal.SIGKILL)
             except Exception:
                 pass
+
+    if pid > 0 and _pid_alive(pid):
+        return error_payload(
+            code="NVIM_STOP_FAILED",
+            message="unable to stop nvim instance",
+            hint="stop process manually then retry",
+            data={**state, "forced_kill": forced_kill},
+        )
 
     _remove_instance(state_file)
 

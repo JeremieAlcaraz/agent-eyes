@@ -5,6 +5,7 @@ import json
 import time
 import uuid
 
+from .errors import normalize_error_payload
 from .lifecycle import start_instance, status_instance, stop_instance
 from .runtime import resolve_runtime_config
 from .snapshot import capture_text_snapshot
@@ -212,6 +213,9 @@ def main(argv: list[str] | None = None) -> int:
             "hint": None,
             "data": {"command": command_label},
         }
+
+    if not base.get("ok"):
+        base = normalize_error_payload(base)
 
     duration_ms = int((time.monotonic() - started) * 1000)
     payload = _build_envelope(
