@@ -8,6 +8,7 @@ import uuid
 from .doctor import run_doctor
 from .errors import normalize_error_payload
 from .lifecycle import start_instance, status_instance, stop_instance
+from .run import run_interactive
 from .runtime import resolve_runtime_config
 from .snapshot import capture_text_snapshot
 
@@ -45,8 +46,11 @@ def build_parser() -> argparse.ArgumentParser:
     stop = sub.add_parser("stop", help="Stop isolated instance")
     _add_target_options(stop)
 
-    run = sub.add_parser("run", help="run command (placeholder)")
+    run = sub.add_parser("run", help="Launch isolated visible nvim with bug-level")
     _add_target_options(run)
+    run.add_argument("--bug-level", type=int, choices=[1, 2, 3], default=1, help="Bug level to reproduce (1|2|3)")
+    run.add_argument("--headless", action="store_true", help="Run headless (automation-friendly)")
+    run.add_argument("--duration-ms", type=int, default=0, help="Auto-quit after N ms (useful for tests)")
 
     doctor = sub.add_parser("doctor", help="doctor command (placeholder)")
     _add_target_options(doctor)
@@ -82,6 +86,8 @@ def _kv_pairs(data: dict[str, object]) -> str:
         "checks_passed",
         "checks_failed",
         "checks_total",
+        "bug_level",
+        "exit_code",
     )
     parts: list[str] = []
     for k in keys:
@@ -218,6 +224,15 @@ def main(argv: list[str] | None = None) -> int:
             base = current
         else:
             base = capture_text_snapshot(host=host, port=port, out_path=args.out)
+    elif command == "run":
+        base = run_interactive(
+            runtime,
+            host=host,
+            port=port,
+            bug_level=int(getattr(args, "bug_level", 1)),
+            headless=bool(getattr(args, "headless", False)),
+            duration_ms=max(0, int(getattr(args, "duration_ms", 0))),
+        )
     elif command == "doctor":
         base = run_doctor(runtime, host=host, port=port)
     else:
