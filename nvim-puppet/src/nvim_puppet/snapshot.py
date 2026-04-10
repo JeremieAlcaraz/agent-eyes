@@ -5,6 +5,7 @@ import os
 import socket
 import subprocess
 import time
+import sys
 from pathlib import Path
 
 from .errors import error_payload
@@ -137,6 +138,64 @@ def _run_peekaboo(args: list[str]) -> tuple[bool, dict[str, object]]:
     return True, parsed.get("data", {})
 
 
+def _image_unique_colors(path: Path) -> int | None:
+    try:
+        if subprocess.run(["which", "magick"], capture_output=True).returncode != 0:
+            return None
+        result = subprocess.run(
+            ["magick", str(path), "-format", "%k", "info:"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if result.returncode != 0:
+            return None
+        raw = (result.stdout or "").strip()
+        return int(raw) if raw else None
+    except Exception:
+        return None
+
+
+def _image_luma_mean(path: Path) -> float | None:
+    try:
+        if subprocess.run(["which", "magick"], capture_output=True).returncode != 0:
+            return None
+        result = subprocess.run(
+            ["magick", str(path), "-colorspace", "gray", "-format", "%[fx:mean]", "info:"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if result.returncode != 0:
+            return None
+        raw = (result.stdout or "").strip()
+        return float(raw) if raw else None
+    except Exception:
+        return None
+
+
+def _peekaboo_window_list(app_name: str) -> list[dict[str, object]]:
+    ok, data = _run_peekaboo(["window", "list", "--app", app_name])
+    if not ok or not isinstance(data, dict):
+        return []
+    windows = data.get("windows")
+    if not isinstance(windows, list):
+        return []
+    return [w for w in windows if isinstance(w, dict)]
+
+
+def _peekaboo_window_ids(app_name: str) -> set[int]:
+    ids: set[int] = set()
+    for win in _peekaboo_window_list(app_name):
+        wid = win.get("window_id")
+        try:
+            if wid is not None:
+                ids.add(int(wid))
+        except Exception:
+            continue
+    return ids
+
+
 def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[dict[str, object] | None, dict[str, object]]:
     lab_env = {
         "NVIM_APPNAME": "kickstart-puppet",
@@ -191,6 +250,9 @@ def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[d
     for key in ["NVIM_APPNAME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]:
         term_env.pop(key, None)
 
+    app_name = "Ghostty" if term == "ghostty" else "WezTerm"
+    before_ids = _peekaboo_window_ids(app_name)
+
     try:
         if term == "wezterm":
             proc = subprocess.Popen(
@@ -200,9 +262,12 @@ def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[d
                 stderr=subprocess.DEVNULL,
             )
         else:
-            open_args = ["open", "-a", "Ghostty", "--args", "-e"] + nvim_cmd
+            if sys.platform == "darwin":
+                ghostty_args = ["open", "-na", "Ghostty.app", "--args", "-e"] + nvim_cmd
+            else:
+                ghostty_args = ["ghostty", "-e"] + nvim_cmd
             proc = subprocess.Popen(
-                open_args,
+                ghostty_args,
                 env=term_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -217,9 +282,33 @@ def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[d
             pass
         return None, {"error": "nvim started but RPC did not become reachable in time"}
 
+    window_id = None
+    for _ in range(20):
+        time.sleep(0.1)
+        after_ids = _peekaboo_window_ids(app_name)
+        new_ids = after_ids - before_ids
+        if new_ids:
+            window_id = sorted(new_ids)[-1]
+            break
+
+    if window_id is None:
+        # Fallback: reuse current front/on-screen window for the terminal app.
+        wins = _peekaboo_window_list(app_name)
+        for win in wins:
+            if bool(win.get("is_on_screen", True)):
+                try:
+                    wid = win.get("window_id")
+                    if wid is not None:
+                        window_id = int(wid)
+                        break
+                except Exception:
+                    continue
+
     return {
         "terminal_pid": proc.pid,
         "terminal": term,
+        "terminal_app": app_name,
+        "window_id": window_id,
         "host": host,
         "port": port,
     }, {}
@@ -285,8 +374,24 @@ def capture_image_snapshot(
     # Small delay to ensure screen is fully rendered
     time.sleep(0.5)
 
-    # Capture screen
-    ok, data = _run_peekaboo(["image", "--mode", "screen", "--screen-index", "0", "--path", str(out), "--format", "png"])
+    # Capture window when we launched the terminal ourselves and can resolve a window id.
+    capture_args = ["image", "--mode", "screen", "--screen-index", "0", "--path", str(out), "--format", "png"]
+    target = "screen"
+    target_window_id = None
+    target_terminal = None
+
+    if owns_instance and session:
+        target_terminal = str(session.get("terminal", "")) or None
+        wid = session.get("window_id")
+        if wid is not None:
+            try:
+                target_window_id = int(wid)
+                target = "window"
+                capture_args = ["image", "--mode", "window", "--window-id", str(target_window_id), "--path", str(out), "--format", "png"]
+            except Exception:
+                target_window_id = None
+
+    ok, data = _run_peekaboo(capture_args)
     if not ok:
         if owns_instance and session:
             _kill_tree(session["terminal_pid"])
@@ -309,6 +414,22 @@ def capture_image_snapshot(
 
     byte_count = out.stat().st_size
 
+    # Some GPU terminals may return a black/empty image in strict window-target mode.
+    # Fallback to screen mode when output is suspiciously tiny or nearly single-color.
+    if target == "window":
+        unique_colors = _image_unique_colors(out)
+        luma_mean = _image_luma_mean(out)
+        if (
+            byte_count < 12_000
+            or (unique_colors is not None and unique_colors <= 2)
+            or (luma_mean is not None and luma_mean < 0.01)
+        ):
+            ok2, data2 = _run_peekaboo(["image", "--mode", "screen", "--screen-index", "0", "--path", str(out), "--format", "png"])
+            if ok2 and out.exists() and out.stat().st_size > 0:
+                target = "screen"
+                target_window_id = None
+                byte_count = out.stat().st_size
+
     # Cleanup if we created the instance
     if owns_instance and session:
         _kill_tree(session["terminal_pid"])
@@ -322,9 +443,11 @@ def capture_image_snapshot(
             "path": str(out),
             "bytes": byte_count,
             "backend": "peekaboo",
-            "target": "screen",
+            "target": target,
             "host": host,
             "port": port,
             "owns_instance": owns_instance,
+            "terminal": target_terminal,
+            "window_id": target_window_id,
         },
     }
