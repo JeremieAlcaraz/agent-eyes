@@ -174,6 +174,16 @@ def _image_luma_mean(path: Path) -> float | None:
         return None
 
 
+def _peekaboo_window_list_by_pid(pid: int) -> list[dict[str, object]]:
+    ok, data = _run_peekaboo(["window", "list", "--pid", str(pid)])
+    if not ok or not isinstance(data, dict):
+        return []
+    windows = data.get("windows")
+    if not isinstance(windows, list):
+        return []
+    return [w for w in windows if isinstance(w, dict)]
+
+
 def _peekaboo_window_list(app_name: str) -> list[dict[str, object]]:
     ok, data = _run_peekaboo(["window", "list", "--app", app_name])
     if not ok or not isinstance(data, dict):
@@ -196,7 +206,34 @@ def _peekaboo_window_ids(app_name: str) -> set[int]:
     return ids
 
 
-def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[dict[str, object] | None, dict[str, object]]:
+def _window_area(win: dict[str, object]) -> float:
+    bounds = win.get("bounds", {})
+    try:
+        return float(bounds.get("width", 0) * bounds.get("height", 0))
+    except Exception:
+        return 0.0
+
+
+def _kill_tree(pid: int) -> None:
+    try:
+        subprocess.run(["pkill", "-P", str(pid)], capture_output=True, timeout=3)
+    except Exception:
+        pass
+    try:
+        os.kill(pid, 9)
+    except Exception:
+        pass
+
+
+def _launch_nvim_for_image(
+    host: str,
+    port: int,
+    bug_level: int | None,
+) -> tuple[dict[str, object] | None, dict[str, object]]:
+    """
+    Launch nvim in WezTerm. Returns (session, error) where session contains:
+      - terminal_pid, terminal, host, port, window_id (if detected)
+    """
     lab_env = {
         "NVIM_APPNAME": "kickstart-puppet",
         "XDG_CONFIG_HOME": str((Path.cwd() / "nvim").resolve()),
@@ -207,12 +244,14 @@ def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[d
     if bug_level is not None:
         lab_env["PUPPET_BUG_LEVEL"] = str(bug_level)
 
-    # IMPORTANT: keep terminal app environment untouched (user's wezterm config must still load).
-    # Inject isolation env only for the spawned nvim process via `env KEY=VALUE ... nvim ...`.
     nvim_args = ["nvim", "--listen", f"{host}:{port}"]
     if bug_level is not None:
         fixture_root = Path.cwd() / "training" / "fixtures"
-        fixture_map = {1: "level1/broken_runtime.lua", 2: "level2/completion_overlay.lua", 3: "level3/statusline_drift.lua"}
+        fixture_map = {
+            1: "level1/broken_runtime.lua",
+            2: "level2/completion_overlay.lua",
+            3: "level3/statusline_drift.lua",
+        }
         fixture = fixture_root / fixture_map.get(bug_level, "")
         if fixture.exists():
             nvim_args.append(str(fixture))
@@ -221,42 +260,26 @@ def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[d
     nvim_cmd = env_prefix + nvim_args
 
     forced_term = os.environ.get("NVIM_PUPPET_TERMINAL", "").strip().lower()
-
-    def _term_available(name: str) -> bool:
-        if name == "ghostty":
-            return (
-                subprocess.run(["which", "ghostty"], capture_output=True).returncode == 0
-                or subprocess.run(["open", "-Ra", "Ghostty"], capture_output=True).returncode == 0
-            )
-        if name == "wezterm":
-            return subprocess.run(["which", "wezterm"], capture_output=True).returncode == 0
-        return False
-
-    candidates = [forced_term] if forced_term else ["ghostty", "wezterm"]
+    if forced_term == "ghostty":
+        forced_term = ""
 
     term = None
-    for cmd in candidates:
-        if _term_available(cmd):
+    for cmd in (["wezterm"] if not forced_term else [forced_term, "wezterm"]):
+        if subprocess.run(["which", cmd], capture_output=True).returncode == 0:
             term = cmd
             break
 
     if term is None:
-        wanted = forced_term if forced_term else "ghostty or wezterm"
-        return None, {"error": f"no supported terminal found ({wanted})"}
+        return None, {"error": f"wezterm not found (tried: {forced_term or 'wezterm'})"}
 
     term_env = os.environ.copy()
-    # Avoid leaking nvim isolation env (or caller custom XDG overrides) into terminal app startup.
-    # The terminal should boot with user defaults; only the child nvim process gets lab_env.
     for key in ["NVIM_APPNAME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]:
         term_env.pop(key, None)
-
-    app_name = "Ghostty" if term == "ghostty" else "WezTerm"
-    before_ids = _peekaboo_window_ids(app_name)
 
     try:
         if term == "wezterm":
             proc = subprocess.Popen(
-                ["wezterm", "start", "--"] + nvim_cmd,
+                ["wezterm", "start", "--always-new-process", "--"] + nvim_cmd,
                 env=term_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -282,47 +305,89 @@ def _launch_visible_nvim(host: str, port: int, bug_level: int | None) -> tuple[d
             pass
         return None, {"error": "nvim started but RPC did not become reachable in time"}
 
-    window_id = None
-    for _ in range(20):
-        time.sleep(0.1)
-        after_ids = _peekaboo_window_ids(app_name)
-        new_ids = after_ids - before_ids
-        if new_ids:
-            window_id = sorted(new_ids)[-1]
-            break
+    window_id: int | None = None
 
-    if window_id is None:
-        # Fallback: reuse current front/on-screen window for the terminal app.
-        wins = _peekaboo_window_list(app_name)
-        for win in wins:
-            if bool(win.get("is_on_screen", True)):
-                try:
-                    wid = win.get("window_id")
-                    if wid is not None:
-                        window_id = int(wid)
-                        break
-                except Exception:
-                    continue
+    if term == "wezterm":
+        # Poll for window with --pid (finds windows of the new process).
+        for _ in range(60):  # up to 6s
+            time.sleep(0.1)
+            wins = _peekaboo_window_list_by_pid(proc.pid)
+            large_wins = sorted(
+                [w for w in wins if bool(w.get("is_on_screen", False))],
+                key=_window_area,
+                reverse=True,
+            )
+            if large_wins:
+                wid = large_wins[0].get("window_id")
+                if wid is not None:
+                    window_id = int(wid)
+                    break
+    else:
+        app_name = "Ghostty"
+        before_ids = _peekaboo_window_ids(app_name)
+        for _ in range(20):
+            time.sleep(0.1)
+            after_ids = _peekaboo_window_ids(app_name)
+            new_ids = after_ids - before_ids
+            if new_ids:
+                window_id = sorted(new_ids)[-1]
+                break
 
     return {
         "terminal_pid": proc.pid,
         "terminal": term,
-        "terminal_app": app_name,
         "window_id": window_id,
         "host": host,
         "port": port,
     }, {}
 
 
-def _kill_tree(pid: int) -> None:
-    try:
-        subprocess.run(["pkill", "-P", str(pid)], capture_output=True, timeout=3)
-    except Exception:
-        pass
-    try:
-        os.kill(pid, 9)
-    except Exception:
-        pass
+def _try_capture(
+    target: str,
+    window_id: int | None,
+    out: Path,
+    *,
+    max_retries: int = 3,
+) -> tuple[int, str]:
+    """
+    Attempt screenshot capture with retries.
+    Returns (byte_count, target) — byte_count=0 on failure.
+    """
+    if target == "window" and window_id is not None:
+        args = [
+            "image", "--mode", "window",
+            "--window-id", str(window_id),
+            "--path", str(out),
+            "--format", "png",
+        ]
+    else:
+        args = [
+            "image", "--mode", "screen",
+            "--screen-index", "0",
+            "--path", str(out),
+            "--format", "png",
+        ]
+
+    for attempt in range(max_retries):
+        ok, _ = _run_peekaboo(args)
+        if ok and out.exists():
+            size = out.stat().st_size
+            if size > 0:
+                # Quality check for window captures.
+                if target == "window" and size < 12_000:
+                    unique_colors = _image_unique_colors(out)
+                    luma = _image_luma_mean(out)
+                    if unique_colors is not None and unique_colors <= 2 or luma is not None and luma < 0.01:
+                        # Blank/black — retry or fall back.
+                        if attempt < max_retries - 1:
+                            time.sleep(0.1)
+                            continue
+                        return 0, target
+                return size, target
+        if attempt < max_retries - 1:
+            time.sleep(0.1)
+
+    return 0, target
 
 
 def capture_image_snapshot(
@@ -340,7 +405,6 @@ def capture_image_snapshot(
     if not str(out).endswith(".png"):
         out = out.with_suffix(".png")
 
-    # Check if peekaboo is available
     if subprocess.run(["which", "peekaboo"], capture_output=True).returncode != 0:
         return error_payload(
             code="SNAPSHOT_IMAGE_FAILED",
@@ -349,7 +413,6 @@ def capture_image_snapshot(
             data={"backend": "peekaboo"},
         )
 
-    # Check if nvim instance is reachable
     owns_instance = False
     session = None
 
@@ -361,24 +424,22 @@ def capture_image_snapshot(
                 hint="start an instance first, or use --bug-level to auto-launch a visible session",
                 data={"host": host, "port": port},
             )
-        session, err = _launch_visible_nvim(host, port, bug_level)
+        session, err = _launch_nvim_for_image(host, port, bug_level)
         if session is None:
             return error_payload(
                 code="SNAPSHOT_IMAGE_FAILED",
                 message="failed to launch visible nvim session",
-                hint="ensure wezterm or ghostty is installed and retry",
+                hint="ensure wezterm is installed and retry",
                 data={"host": host, "port": port, **err},
             )
         owns_instance = True
 
-    # Small delay to ensure screen is fully rendered
+    # Give the terminal a moment to render.
     time.sleep(0.5)
 
-    # Capture window when we launched the terminal ourselves and can resolve a window id.
-    capture_args = ["image", "--mode", "screen", "--screen-index", "0", "--path", str(out), "--format", "png"]
     target = "screen"
-    target_window_id = None
-    target_terminal = None
+    target_window_id: int | None = None
+    target_terminal: str | None = None
 
     if owns_instance and session:
         target_terminal = str(session.get("terminal", "")) or None
@@ -387,52 +448,34 @@ def capture_image_snapshot(
             try:
                 target_window_id = int(wid)
                 target = "window"
-                capture_args = ["image", "--mode", "window", "--window-id", str(target_window_id), "--path", str(out), "--format", "png"]
             except Exception:
                 target_window_id = None
 
-    ok, data = _run_peekaboo(capture_args)
-    if not ok:
-        if owns_instance and session:
-            _kill_tree(session["terminal_pid"])
-        return error_payload(
-            code="SNAPSHOT_IMAGE_FAILED",
-            message="peekaboo screen capture failed",
-            hint="check peekaboo permissions (Screen Recording in System Settings)",
-            data={"backend": "peekaboo", **data},
-        )
+    # Try window capture first (more targeted), fall back to screen.
+    byte_count, final_target = _try_capture(target, target_window_id, out)
 
-    if not out.exists() or out.stat().st_size == 0:
-        if owns_instance and session:
-            _kill_tree(session["terminal_pid"])
-        return error_payload(
-            code="SNAPSHOT_IMAGE_FAILED",
-            message="screen capture produced no output file",
-            hint="check peekaboo setup and screen recording permissions",
-            data={"path": str(out)},
-        )
+    if byte_count == 0 and target == "window":
+        # Window capture failed — try screen as fallback.
+        byte_count, final_target = _try_capture("screen", None, out)
+        target_window_id = None
 
-    byte_count = out.stat().st_size
-
-    # Some GPU terminals may return a black/empty image in strict window-target mode.
-    # Fallback to screen mode when output is suspiciously tiny or nearly single-color.
-    if target == "window":
-        unique_colors = _image_unique_colors(out)
-        luma_mean = _image_luma_mean(out)
-        if (
-            byte_count < 12_000
-            or (unique_colors is not None and unique_colors <= 2)
-            or (luma_mean is not None and luma_mean < 0.01)
-        ):
-            ok2, data2 = _run_peekaboo(["image", "--mode", "screen", "--screen-index", "0", "--path", str(out), "--format", "png"])
-            if ok2 and out.exists() and out.stat().st_size > 0:
-                target = "screen"
-                target_window_id = None
-                byte_count = out.stat().st_size
-
-    # Cleanup if we created the instance
     if owns_instance and session:
         _kill_tree(session["terminal_pid"])
+
+    if byte_count == 0:
+        return error_payload(
+            code="SNAPSHOT_IMAGE_FAILED",
+            message="screenshot capture failed",
+            hint="check peekaboo permissions (Screen Recording in System Settings)",
+            data={
+                "backend": "peekaboo",
+                "target": final_target,
+                "window_id": target_window_id,
+                "terminal": target_terminal,
+                "host": host,
+                "port": port,
+            },
+        )
 
     return {
         "ok": True,
@@ -443,7 +486,7 @@ def capture_image_snapshot(
             "path": str(out),
             "bytes": byte_count,
             "backend": "peekaboo",
-            "target": target,
+            "target": final_target,
             "host": host,
             "port": port,
             "owns_instance": owns_instance,
