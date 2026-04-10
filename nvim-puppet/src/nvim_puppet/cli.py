@@ -10,6 +10,7 @@ from .errors import normalize_error_payload
 from .lifecycle import start_instance, status_instance, stop_instance
 from .run import run_interactive
 from .runtime import resolve_runtime_config
+from .scenario import run_scenario
 from .snapshot import capture_text_snapshot
 
 
@@ -67,8 +68,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     scenario = sub.add_parser("scenario", help="Scenario commands")
     scenario_sub = scenario.add_subparsers(dest="scenario_command")
-    scenario_run = scenario_sub.add_parser("run", help="Run a debug scenario (placeholder)")
-    scenario_run.add_argument("level", nargs="?", choices=["level1", "level2", "level3"], help="Scenario level")
+    scenario_run = scenario_sub.add_parser("run", help="Run a debug scenario")
+    _add_target_options(scenario_run)
+    scenario_run.add_argument("level", choices=["level1", "level2", "level3"], help="Scenario level")
+    scenario_run.add_argument("--report", help="Optional report path (json or text)")
+    scenario_run.add_argument("--format", dest="report_format", choices=["json", "text"], default="json", help="Scenario report format")
 
     return parser
 
@@ -88,6 +92,10 @@ def _kv_pairs(data: dict[str, object]) -> str:
         "checks_total",
         "bug_level",
         "exit_code",
+        "scenario",
+        "passed",
+        "snapshot_path",
+        "report_path",
     )
     parts: list[str] = []
     for k in keys:
@@ -235,6 +243,15 @@ def main(argv: list[str] | None = None) -> int:
         )
     elif command == "doctor":
         base = run_doctor(runtime, host=host, port=port)
+    elif command == "scenario" and args.scenario_command == "run":
+        base = run_scenario(
+            runtime,
+            host=host,
+            port=port,
+            level=str(args.level),
+            report_path=getattr(args, "report", None),
+            report_format=str(getattr(args, "report_format", "json")),
+        )
     else:
         base = {
             "ok": True,
