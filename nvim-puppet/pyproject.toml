@@ -5,7 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nvim-puppet"
 version = "0.1.0"
-description = "AI-first CLI scaffold for Neovim debugging workflows"
+license = "MIT"
+description = "AI-first CLI for isolated Neovim debug workflows"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
