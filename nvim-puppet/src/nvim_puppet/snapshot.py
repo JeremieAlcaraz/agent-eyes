@@ -234,9 +234,11 @@ def _launch_nvim_for_image(
     Launch nvim in WezTerm. Returns (session, error) where session contains:
       - terminal_pid, terminal, host, port, window_id (if detected)
     """
+    # NOTE: XDG_CONFIG_HOME is deliberately NOT set here. WezTerm has its own
+    # config in ~/.config/wezterm/ and must not inherit the nvim-puppet config.
+    # Neovim is isolated via NVIM_APPNAME (looks in ~/.config/nvim/kickstart-puppet/).
     lab_env = {
         "NVIM_APPNAME": "kickstart-puppet",
-        "XDG_CONFIG_HOME": str((Path.cwd() / "nvim").resolve()),
         "XDG_DATA_HOME": str((Path.cwd() / ".state" / "kickstart-puppet" / "data").resolve()),
         "XDG_STATE_HOME": str((Path.cwd() / ".state" / "kickstart-puppet" / "state").resolve()),
         "XDG_CACHE_HOME": str((Path.cwd() / ".state" / "kickstart-puppet" / "cache").resolve()),
