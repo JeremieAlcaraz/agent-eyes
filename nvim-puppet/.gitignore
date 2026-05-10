@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.venv/
+venv/
+
+# Node
+node_modules/
+
+# OS
+.DS_Store
+
+# Neovim
+*.swp
+*.swo
+*.swn
+
+# Logs
+*.log
+
+# Local isolated nvim runtime for training
+.state/kickstart-puppet/
+
+# IDE
+.idea/
+.vscode/
+build/
