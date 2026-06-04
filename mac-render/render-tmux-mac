@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Render a tmux session inside a minimized Kitty window on macOS and capture it as PNG.
+# This is "ghost" rather than truly display-server-headless: it needs a logged-in
+# macOS WindowServer session, but the Kitty window starts minimized and should not
+# steal the user's workspace.
+#
+# Usage:
+#   mac-render/render-tmux-mac /tmp/btop.png -- btop
+#   WAIT=2 WIDTH=1200 HEIGHT=800 FONT_SIZE=13 mac-render/render-tmux-mac out.png -- nvim
+#   CMD='btop' mac-render/render-tmux-mac out.png
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "[error] This script is for macOS. Use lxc-render on Linux." >&2
+  exit 2
+fi
+
+OUT="${1:-/tmp/tmux-kitty-mac.png}"
+if [[ $# -gt 0 ]]; then shift || true; fi
+if [[ "${1:-}" == "--" ]]; then shift; fi
+
+if [[ $# -gt 0 ]]; then
+  printf -v CMD_STR '%q ' "$@"
+else
+  CMD_STR="${CMD:-btop}"
+fi
+
+WAIT="${WAIT:-4}"
+WIDTH="${WIDTH:-1400}"
+HEIGHT="${HEIGHT:-900}"
+FONT_SIZE="${FONT_SIZE:-13}"
+FONT_FAMILY="${FONT_FAMILY:-Fira Code}"
+SESSION="${SESSION:-ghost-render-$$}"
+SOCK="unix:${TMPDIR:-/tmp}/kitty-${SESSION}.sock"
+LOG="${TMPDIR:-/tmp}/kitty-${SESSION}.log"
+LS_JSON="${TMPDIR:-/tmp}/kitty-${SESSION}.json"
+IDS_SH="${TMPDIR:-/tmp}/kitty-${SESSION}.ids.sh"
+
+command -v kitty >/dev/null || { echo "[error] kitty not found" >&2; exit 127; }
+command -v kitten >/dev/null || { echo "[error] kitten not found" >&2; exit 127; }
+command -v tmux >/dev/null || { echo "[error] tmux not found" >&2; exit 127; }
+command -v screencapture >/dev/null || { echo "[error] screencapture not found" >&2; exit 127; }
+
+mkdir -p "$(dirname "$OUT")"
+
+cleanup() {
+  if [[ -n "${WID:-}" ]]; then
+    kitten @ --to "$SOCK" close-window --match "id:$WID" >/dev/null 2>&1 || true
+  fi
+  tmux kill-session -t "$SESSION" >/dev/null 2>&1 || true
+  rm -f "${SOCK#unix:}" "$LS_JSON" "$IDS_SH" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+# Ensure our unique tmux session is clean without touching user sessions.
+tmux kill-session -t "$SESSION" >/dev/null 2>&1 || true
+
+kitty \
+  --start-as=minimized \
+  --listen-on "$SOCK" \
+  -o allow_remote_control=socket-only \
+  -o remember_window_size=no \
+  -o initial_window_width="$WIDTH" \
+  -o initial_window_height="$HEIGHT" \
+  -o font_family="$FONT_FAMILY" \
+  -o font_size="$FONT_SIZE" \
+  -T "ghost-render-$SESSION" \
+  tmux new-session -A -s "$SESSION" "$CMD_STR" >"$LOG" 2>&1 &
+
+# Wait until Kitty remote control is ready.
+for _ in {1..80}; do
+  if kitten @ --to "$SOCK" ls >"$LS_JSON" 2>/dev/null; then
+    break
+  fi
+  sleep 0.1
+done
+
+if [[ ! -s "$LS_JSON" ]]; then
+  echo "[error] Kitty did not become controllable. Log: $LOG" >&2
+  exit 1
+fi
+
+sleep "$WAIT"
+kitten @ --to "$SOCK" ls >"$LS_JSON"
+
+python3 - "$LS_JSON" >"$IDS_SH" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    data = json.load(f)
+if not data:
+    raise SystemExit('no kitty OS windows found')
+osw = data[0]
+tab = osw['tabs'][0]
+win = tab['windows'][0]
+print('PLATFORM=' + str(osw.get('platform_window_id') or ''))
+print('WID=' + str(win['id']))
+print('COLS=' + str(win.get('columns') or ''))
+print('ROWS=' + str(win.get('lines') or ''))
+PY
+# shellcheck source=/dev/null
+source "$IDS_SH"
+
+if [[ -z "${PLATFORM:-}" ]]; then
+  echo "[error] Could not determine macOS platform_window_id" >&2
+  exit 1
+fi
+
+screencapture -x -l "$PLATFORM" "$OUT"
+
+printf 'ok: %s\n' "$OUT"
+printf 'session=%s platform_window_id=%s kitty_window_id=%s size=%sx%s\n' "$SESSION" "$PLATFORM" "$WID" "${COLS:-?}" "${ROWS:-?}"

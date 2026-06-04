@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+OUT="${1:-/out/tmux.png}"
+if [[ $# -gt 0 ]]; then shift || true; fi
+if [[ "${1:-}" == "--" ]]; then shift; fi
+
+if [[ $# -gt 0 ]]; then
+  printf -v CMD_STR '%q ' "$@"
+else
+  CMD_STR="${CMD:-btop}"
+fi
+
+DISPLAY_NUM="${DISPLAY_NUM:-99}"
+WIDTH="${WIDTH:-1400}"
+HEIGHT="${HEIGHT:-900}"
+KITTY_WIDTH="${KITTY_WIDTH:-1200}"
+KITTY_HEIGHT="${KITTY_HEIGHT:-760}"
+WAIT="${WAIT:-2}"
+SESSION="${SESSION:-render}"
+FONT_SIZE="${FONT_SIZE:-13}"
+FONT_FAMILY="${FONT_FAMILY:-Fira Code}"
+
+export DISPLAY=":${DISPLAY_NUM}"
+export LIBGL_ALWAYS_SOFTWARE=1
+export KITTY_DISABLE_WAYLAND=1
+export LANG="${LANG:-C.UTF-8}"
+export LC_ALL="${LC_ALL:-C.UTF-8}"
+export TERM="${TERM:-xterm-kitty}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/runtime-root}"
+mkdir -p "$XDG_RUNTIME_DIR" "$(dirname "$OUT")"
+chmod 700 "$XDG_RUNTIME_DIR"
+
+now_ms() { date +%s%3N; }
+T0="$(now_ms)"
+
+cleanup() {
+  tmux kill-session -t "$SESSION" >/dev/null 2>&1 || true
+  if [[ -n "${KITTY_PID:-}" ]]; then kill "$KITTY_PID" >/dev/null 2>&1 || true; fi
+  if [[ -n "${XVFB_PID:-}" ]]; then kill "$XVFB_PID" >/dev/null 2>&1 || true; fi
+}
+trap cleanup EXIT
+
+rm -f "/tmp/.X${DISPLAY_NUM}-lock"
+Xvfb "$DISPLAY" -screen 0 "${WIDTH}x${HEIGHT}x24" -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
+XVFB_PID=$!
+sleep 0.2
+T_XVFB="$(now_ms)"
+
+tmux new-session -d -s "$SESSION" "$CMD_STR"
+T_TMUX="$(now_ms)"
+
+kitty \
+  --override linux_display_server=x11 \
+  --override remember_window_size=no \
+  --override initial_window_width="$KITTY_WIDTH" \
+  --override initial_window_height="$KITTY_HEIGHT" \
+  --override font_family="$FONT_FAMILY" \
+  --override font_size="$FONT_SIZE" \
+  tmux attach -t "$SESSION" >/tmp/kitty.log 2>&1 &
+KITTY_PID=$!
+T_KITTY="$(now_ms)"
+
+sleep "$WAIT"
+T_WAIT="$(now_ms)"
+
+scrot "$OUT"
+T_SCROT="$(now_ms)"
+identify "$OUT" >/tmp/identify.txt 2>&1 || true
+
+cat >&2 <<EOF
+metrics_ms xvfb=$((T_XVFB-T0)) tmux=$((T_TMUX-T_XVFB)) kitty_launch=$((T_KITTY-T_TMUX)) wait=$((T_WAIT-T_KITTY)) scrot=$((T_SCROT-T_WAIT)) total=$((T_SCROT-T0))
+output $OUT
+$(cat /tmp/identify.txt 2>/dev/null || true)
+EOF

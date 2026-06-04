@@ -1,0 +1,26 @@
+FROM docker.io/library/debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    TERM=xterm-kitty
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    xvfb \
+    kitty \
+    tmux \
+    scrot \
+    imagemagick \
+    btop \
+    neovim \
+    fonts-firacode \
+    fonts-noto-color-emoji \
+    fonts-liberation \
+    ca-certificates \
+    procps \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY render-tmux /usr/local/bin/render-tmux
+RUN chmod +x /usr/local/bin/render-tmux
+
+ENTRYPOINT ["/usr/local/bin/render-tmux"]
