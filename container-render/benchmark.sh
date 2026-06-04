@@ -27,6 +27,11 @@ OUT_ROOT="${OUT_ROOT:-$ROOT_DIR/artifacts/container-render/baseline-$RUN_ID}"
 SUMMARY="$OUT_ROOT/summary.tsv"
 MANIFEST="$OUT_ROOT/manifest.env"
 
+if ! command -v identify >/dev/null; then
+  echo "[error] ImageMagick identify is required to validate screenshot quality" >&2
+  exit 5
+fi
+
 if [[ -e "$OUT_ROOT" && "${ALLOW_OVERWRITE:-0}" != "1" ]]; then
   echo "[error] artifact directory already exists: $OUT_ROOT" >&2
   echo "[error] choose another RUN_ID/OUT_ROOT or set ALLOW_OVERWRITE=1" >&2
@@ -34,20 +39,20 @@ if [[ -e "$OUT_ROOT" && "${ALLOW_OVERWRITE:-0}" != "1" ]]; then
 fi
 mkdir -p "$OUT_ROOT"
 
-cat >"$MANIFEST" <<EOF
-schema=container-render-artifacts-v1
-run_id=$RUN_ID
-created_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-cases=$CASES
-runs=$RUNS
-wait=$WAIT
-width=${WIDTH:-1400}
-height=${HEIGHT:-900}
-kitty_width=${KITTY_WIDTH:-1200}
-kitty_height=${KITTY_HEIGHT:-760}
-font_size=${FONT_SIZE:-13}
-summary=$SUMMARY
-EOF
+{
+  printf 'schema=%q\n' 'container-render-artifacts-v1'
+  printf 'run_id=%q\n' "$RUN_ID"
+  printf 'created_utc=%q\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf 'cases=%q\n' "$CASES"
+  printf 'runs=%q\n' "$RUNS"
+  printf 'wait=%q\n' "$WAIT"
+  printf 'width=%q\n' "${WIDTH:-1400}"
+  printf 'height=%q\n' "${HEIGHT:-900}"
+  printf 'kitty_width=%q\n' "${KITTY_WIDTH:-1200}"
+  printf 'kitty_height=%q\n' "${KITTY_HEIGHT:-760}"
+  printf 'font_size=%q\n' "${FONT_SIZE:-13}"
+  printf 'summary=%q\n' "$SUMMARY"
+} >"$MANIFEST"
 
 printf 'case\trun\tout\tlog\thost_total_ms\tcontainer_total_ms\txvfb_ms\ttmux_ms\tkitty_launch_ms\twait_ms\tscrot_ms\timage_mean\timage_max\n' >"$SUMMARY"
 
@@ -90,7 +95,7 @@ run_case() {
     scrot="$(grep 'metrics_ms' "$log" | tail -1 | sed -n 's/.* scrot=\([0-9][0-9]*\).*/\1/p')"
   fi
 
-  if command -v identify >/dev/null && [[ -f "$OUT_ROOT/$out_name" ]]; then
+  if [[ -f "$OUT_ROOT/$out_name" ]]; then
     image_mean="$(identify -format '%[mean]' "$OUT_ROOT/$out_name")"
     image_max="$(identify -format '%[max]' "$OUT_ROOT/$out_name")"
   fi

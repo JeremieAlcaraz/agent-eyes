@@ -30,7 +30,7 @@ ALLOW_OVERWRITE=1 RUN_ID=my-baseline container-render/benchmark.sh
 
 | File | Purpose |
 |---|---|
-| `manifest.env` | Run-level parameters: schema, run id, cases, run count, wait, dimensions, font size and summary path. |
+| `manifest.env` | Run-level parameters: schema, run id, cases, run count, wait, dimensions, font size and summary path. Values are shell-escaped with `printf %q`. |
 | `summary.tsv` | One row per capture with paths, timing metrics and image quality metrics. |
 | `<case>-<run>.png` | Screenshot captured from the virtual display. |
 | `<case>-<run>.log` | Raw output from `container-render/run.sh`, including inner metrics and host timing. |

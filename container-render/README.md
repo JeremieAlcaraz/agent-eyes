@@ -28,10 +28,14 @@ This builds `localhost/tmux-render:latest`, runs `btop`, captures a PNG into
 ## Run
 
 ```bash
-WAIT=1 container-render/run.sh -- btop
-OUT_NAME=nvim.png WAIT=1 container-render/run.sh -- nvim --clean
-OUT_NAME=demo.png container-render/run.sh -- bash -lc 'printf "hello\\n"; sleep 2'
+WAIT=5 container-render/run.sh -- btop
+OUT_NAME=nvim.png WAIT=5 container-render/run.sh -- nvim --clean
+OUT_NAME=demo.png WAIT=5 container-render/run.sh -- bash -lc 'printf "hello\\n"; sleep 5'
 ```
+
+Shorter waits can produce valid but fully black screenshots on this stack. For
+validated captures with non-black checks and isolated outputs, prefer
+`container-render/benchmark.sh`.
 
 ## Baseline benchmark
 
