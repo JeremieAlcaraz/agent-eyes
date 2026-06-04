@@ -33,6 +33,21 @@ OUT_NAME=nvim.png WAIT=1 container-render/run.sh -- nvim --clean
 OUT_NAME=demo.png container-render/run.sh -- bash -lc 'printf "hello\\n"; sleep 2'
 ```
 
+## Baseline benchmark
+
+Use the benchmark wrapper to record a repeatable baseline without changing the
+render stack:
+
+```bash
+container-render/benchmark.sh
+RUNS=3 WAIT=1 container-render/benchmark.sh
+CASES=hello RUNS=5 container-render/benchmark.sh
+```
+
+It runs the `hello` and `btop` cases by default, writes PNGs and per-run logs
+under `artifacts/container-render/baseline-<timestamp>/`, then prints a compact
+`summary.tsv` with host and in-container timings.
+
 ## Metrics
 
 The container entrypoint prints inner timings:
@@ -44,4 +59,4 @@ The container entrypoint prints inner timings:
 - `scrot`: screenshot capture
 - `total`: inside-container total
 
-The host wrapper prints `host_total_ms`, including Apple container startup/action overhead.
+The host wrapper prints `host_total_ms`, including Apple container startup/action overhead. `benchmark.sh` preserves these values in its per-run logs and `summary.tsv`.
