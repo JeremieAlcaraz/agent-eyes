@@ -15,7 +15,7 @@ RENDER_DIR="$ROOT_DIR/container-render"
 RUN_SH="$RENDER_DIR/run.sh"
 
 RUNS="${RUNS:-1}"
-WAIT="${WAIT:-1}"
+WAIT="${WAIT:-5}"
 CASES="${CASES:-hello,btop}"
 STAMP="${STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
 OUT_ROOT="${OUT_ROOT:-$ROOT_DIR/artifacts/container-render/baseline-$STAMP}"
@@ -23,7 +23,7 @@ SUMMARY="$OUT_ROOT/summary.tsv"
 
 mkdir -p "$OUT_ROOT"
 
-printf 'case\trun\tout\tlog\thost_total_ms\tcontainer_total_ms\txvfb_ms\ttmux_ms\tkitty_launch_ms\twait_ms\tscrot_ms\n' >"$SUMMARY"
+printf 'case\trun\tout\tlog\thost_total_ms\tcontainer_total_ms\txvfb_ms\ttmux_ms\tkitty_launch_ms\twait_ms\tscrot_ms\timage_mean\timage_max\n' >"$SUMMARY"
 
 run_case() {
   local case_name="$1"
@@ -35,7 +35,7 @@ run_case() {
   local -a cmd
   case "$case_name" in
     hello)
-      cmd=(bash -lc 'printf "hello from container-render\\n"; sleep 1')
+      cmd=(bash -lc 'printf "hello from container-render\\n"; sleep 5')
       ;;
     btop)
       cmd=(btop)
@@ -53,7 +53,7 @@ run_case() {
     status=$?
   fi
 
-  local host_total="" container_total="" xvfb="" tmux="" kitty="" wait_ms="" scrot=""
+  local host_total="" container_total="" xvfb="" tmux="" kitty="" wait_ms="" scrot="" image_mean="" image_max=""
   host_total="$(awk -F= '/^host_total_ms=/{print $2}' "$log" | tail -1)"
   if grep -q 'metrics_ms' "$log"; then
     container_total="$(grep 'metrics_ms' "$log" | tail -1 | sed -n 's/.* total=\([0-9][0-9]*\).*/\1/p')"
@@ -64,13 +64,23 @@ run_case() {
     scrot="$(grep 'metrics_ms' "$log" | tail -1 | sed -n 's/.* scrot=\([0-9][0-9]*\).*/\1/p')"
   fi
 
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+  if command -v identify >/dev/null && [[ -f "$OUT_ROOT/$out_name" ]]; then
+    image_mean="$(identify -format '%[mean]' "$OUT_ROOT/$out_name")"
+    image_max="$(identify -format '%[max]' "$OUT_ROOT/$out_name")"
+  fi
+
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$case_name" "$run_idx" "$OUT_ROOT/$out_name" "$log" "${host_total:-}" "${container_total:-}" \
-    "${xvfb:-}" "${tmux:-}" "${kitty:-}" "${wait_ms:-}" "${scrot:-}" >>"$SUMMARY"
+    "${xvfb:-}" "${tmux:-}" "${kitty:-}" "${wait_ms:-}" "${scrot:-}" "${image_mean:-}" "${image_max:-}" >>"$SUMMARY"
 
   if [[ "$status" -ne 0 ]]; then
     echo "[benchmark] failed case=$case_name run=$run_idx status=$status log=$log" >&2
     return "$status"
+  fi
+  if [[ "${image_max:-0}" == "0" ]]; then
+    echo "[benchmark] failed case=$case_name run=$run_idx: screenshot is fully black (image_max=0)" >&2
+    echo "[benchmark] log=$log out=$OUT_ROOT/$out_name" >&2
+    return 3
   fi
 }
 

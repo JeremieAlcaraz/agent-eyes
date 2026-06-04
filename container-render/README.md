@@ -40,13 +40,16 @@ render stack:
 
 ```bash
 container-render/benchmark.sh
-RUNS=3 WAIT=1 container-render/benchmark.sh
+RUNS=3 WAIT=5 container-render/benchmark.sh
 CASES=hello RUNS=5 container-render/benchmark.sh
 ```
 
 It runs the `hello` and `btop` cases by default, writes PNGs and per-run logs
 under `artifacts/container-render/baseline-<timestamp>/`, then prints a compact
-`summary.tsv` with host and in-container timings.
+`summary.tsv` with host timings, in-container timings, and ImageMagick
+`image_mean`/`image_max` values. A run fails if the screenshot is fully black
+(`image_max=0`). The default `WAIT=5` is intentionally conservative for the
+baseline because shorter waits exposed fully black captures on this stack.
 
 ## Metrics
 
