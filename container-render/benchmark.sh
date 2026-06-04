@@ -7,8 +7,9 @@ set -euo pipefail
 #
 # Usage:
 #   container-render/benchmark.sh
-#   RUNS=3 WAIT=1 container-render/benchmark.sh
+#   RUNS=3 WAIT=5 container-render/benchmark.sh
 #   CASES=hello RUNS=5 container-render/benchmark.sh
+#   RUN_ID=my-run CASES=btop container-render/benchmark.sh
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RENDER_DIR="$ROOT_DIR/container-render"
@@ -17,11 +18,36 @@ RUN_SH="$RENDER_DIR/run.sh"
 RUNS="${RUNS:-1}"
 WAIT="${WAIT:-5}"
 CASES="${CASES:-hello,btop}"
-STAMP="${STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
-OUT_ROOT="${OUT_ROOT:-$ROOT_DIR/artifacts/container-render/baseline-$STAMP}"
+RUN_ID="${RUN_ID:-${STAMP:-$(python3 - <<'PY'
+from datetime import datetime, timezone
+print(datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ'))
+PY
+)}}"
+OUT_ROOT="${OUT_ROOT:-$ROOT_DIR/artifacts/container-render/baseline-$RUN_ID}"
 SUMMARY="$OUT_ROOT/summary.tsv"
+MANIFEST="$OUT_ROOT/manifest.env"
 
+if [[ -e "$OUT_ROOT" && "${ALLOW_OVERWRITE:-0}" != "1" ]]; then
+  echo "[error] artifact directory already exists: $OUT_ROOT" >&2
+  echo "[error] choose another RUN_ID/OUT_ROOT or set ALLOW_OVERWRITE=1" >&2
+  exit 4
+fi
 mkdir -p "$OUT_ROOT"
+
+cat >"$MANIFEST" <<EOF
+schema=container-render-artifacts-v1
+run_id=$RUN_ID
+created_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+cases=$CASES
+runs=$RUNS
+wait=$WAIT
+width=${WIDTH:-1400}
+height=${HEIGHT:-900}
+kitty_width=${KITTY_WIDTH:-1200}
+kitty_height=${KITTY_HEIGHT:-760}
+font_size=${FONT_SIZE:-13}
+summary=$SUMMARY
+EOF
 
 printf 'case\trun\tout\tlog\thost_total_ms\tcontainer_total_ms\txvfb_ms\ttmux_ms\tkitty_launch_ms\twait_ms\tscrot_ms\timage_mean\timage_max\n' >"$SUMMARY"
 

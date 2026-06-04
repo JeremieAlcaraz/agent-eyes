@@ -1,0 +1,59 @@
+# Artifact contract — container-render
+
+`container-render` writes generated files under `artifacts/container-render/`, which is intentionally ignored by Git.
+
+## Benchmark run directory
+
+`container-render/benchmark.sh` creates one directory per run:
+
+```text
+artifacts/container-render/baseline-<run_id>/
+├── manifest.env
+├── summary.tsv
+├── <case>-<run>.png
+└── <case>-<run>.log
+```
+
+Default `run_id` is a UTC timestamp with microseconds, for example `20260604T073211.123456Z`. Override it when a stable name is useful:
+
+```bash
+RUN_ID=my-baseline CASES=hello,btop container-render/benchmark.sh
+```
+
+If the target directory already exists, the benchmark fails instead of overwriting it. Use a different `RUN_ID`/`OUT_ROOT`, or explicitly opt in:
+
+```bash
+ALLOW_OVERWRITE=1 RUN_ID=my-baseline container-render/benchmark.sh
+```
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `manifest.env` | Run-level parameters: schema, run id, cases, run count, wait, dimensions, font size and summary path. |
+| `summary.tsv` | One row per capture with paths, timing metrics and image quality metrics. |
+| `<case>-<run>.png` | Screenshot captured from the virtual display. |
+| `<case>-<run>.log` | Raw output from `container-render/run.sh`, including inner metrics and host timing. |
+
+## Required summary columns
+
+`summary.tsv` uses schema `container-render-artifacts-v1` and contains:
+
+```text
+case, run, out, log,
+host_total_ms, container_total_ms,
+xvfb_ms, tmux_ms, kitty_launch_ms, wait_ms, scrot_ms,
+image_mean, image_max
+```
+
+`image_mean` and `image_max` come from ImageMagick `identify`. A fully black screenshot has `image_max=0` and is considered a failed capture.
+
+## Direct render output
+
+`container-render/run.sh` still supports direct one-off captures:
+
+```bash
+OUT_NAME=btop.png WAIT=5 container-render/run.sh -- btop
+```
+
+Direct runs write to `artifacts/container-render/<OUT_NAME>` by default and may overwrite the same `OUT_NAME`. For repeatable or multi-run work, prefer `benchmark.sh` because it creates an isolated run directory and preserves logs plus summary metadata.

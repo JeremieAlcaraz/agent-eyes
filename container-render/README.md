@@ -45,11 +45,22 @@ CASES=hello RUNS=5 container-render/benchmark.sh
 ```
 
 It runs the `hello` and `btop` cases by default, writes PNGs and per-run logs
-under `artifacts/container-render/baseline-<timestamp>/`, then prints a compact
+under `artifacts/container-render/baseline-<run_id>/`, then prints a compact
 `summary.tsv` with host timings, in-container timings, and ImageMagick
 `image_mean`/`image_max` values. A run fails if the screenshot is fully black
 (`image_max=0`). The default `WAIT=5` is intentionally conservative for the
 baseline because shorter waits exposed fully black captures on this stack.
+
+Artifact contract:
+
+- `manifest.env`: run parameters and schema marker
+- `summary.tsv`: one row per capture with timings and quality metrics
+- `<case>-<run>.png`: screenshot
+- `<case>-<run>.log`: raw render log
+
+The run directory is created with a microsecond UTC `RUN_ID` by default and is
+not overwritten unless `ALLOW_OVERWRITE=1` is set. See
+[`ARTIFACTS.md`](ARTIFACTS.md) for the full contract.
 
 ## Metrics
 
