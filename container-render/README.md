@@ -28,9 +28,9 @@ This builds `localhost/tmux-render:latest`, runs `btop`, captures a PNG into
 ## Run
 
 ```bash
-WAIT=5 container-render/run.sh -- btop
-OUT_NAME=nvim.png WAIT=5 container-render/run.sh -- nvim --clean
-OUT_NAME=demo.png WAIT=5 container-render/run.sh -- bash -lc 'printf "hello\\n"; sleep 5'
+WAIT=8 container-render/run.sh -- btop
+OUT_NAME=nvim.png WAIT=8 container-render/run.sh -- nvim --clean
+OUT_NAME=demo.png WAIT=8 container-render/run.sh -- bash -lc 'printf "hello\\n"; sleep 10'
 ```
 
 Shorter waits can produce valid but fully black screenshots on this stack. For
@@ -44,7 +44,7 @@ render stack:
 
 ```bash
 container-render/benchmark.sh
-RUNS=3 WAIT=5 container-render/benchmark.sh
+RUNS=3 WAIT=8 container-render/benchmark.sh
 CASES=hello RUNS=5 container-render/benchmark.sh
 ```
 
@@ -52,7 +52,7 @@ It runs the `hello` and `btop` cases by default, writes PNGs and per-run logs
 under `artifacts/container-render/baseline-<run_id>/`, then prints a compact
 `summary.tsv` with host timings, in-container timings, and ImageMagick
 `image_mean`/`image_max` values. A run fails if the screenshot is fully black
-(`image_max=0`). The default `WAIT=5` is intentionally conservative for the
+(`image_max=0`). The default `WAIT=8` is intentionally conservative for the
 baseline because shorter waits exposed fully black captures on this stack.
 
 Artifact contract:
@@ -74,7 +74,14 @@ get the artifact paths immediately:
 ```bash
 container-render/capture-async.sh
 RUN_ID=my-btop CASES=btop container-render/capture-async.sh
+RUN_ID=my-command container-render/capture-async.sh -- btop
+RUN_ID=my-shell container-render/capture-async.sh -- bash -lc 'printf "hello\\n"; sleep 10'
 ```
+
+Without `--`, it runs benchmark `CASES`. With `-- <command>`, it captures that
+arbitrary command through `container-render/run.sh`. Async mode defaults to a
+conservative `WAIT=8`; short-lived commands must stay alive longer than the wait
+window to be visible.
 
 It prints `run_id`, `pid`, `status`, `out_root`, `summary`, `manifest`, and
 `async_log`, then returns without waiting for the container render to finish.

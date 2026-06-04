@@ -57,14 +57,14 @@ image_mean, image_max
 `container-render/run.sh` still supports direct one-off captures:
 
 ```bash
-OUT_NAME=btop.png WAIT=5 container-render/run.sh -- btop
+OUT_NAME=btop.png WAIT=8 container-render/run.sh -- btop
 ```
 
 Direct runs write to `artifacts/container-render/<OUT_NAME>` by default and may overwrite the same `OUT_NAME`. For repeatable or multi-run work, prefer `benchmark.sh` because it creates an isolated run directory and preserves logs plus summary metadata.
 
 ## Async status
 
-`container-render/capture-async.sh` starts `benchmark.sh` in the background and returns the expected artifact paths immediately. It adds:
+`container-render/capture-async.sh` starts a capture in the background and returns the expected artifact paths immediately. Without `--`, it delegates to `benchmark.sh` and uses `CASES`. With `-- <command>`, it delegates directly to `run.sh` and captures that arbitrary command. It adds:
 
 ```text
 status.env
@@ -76,7 +76,9 @@ async.log
 ```text
 status=running|done|failed
 pid=<background pid>
-exit_code=<benchmark exit code once finished>
+exit_code=<benchmark or command capture exit code once finished>
+mode=cases|command
+command=<shell-escaped command display, command mode only>
 out_root=<run directory>
 summary=<summary.tsv path>
 manifest=<manifest.env path>

@@ -7,7 +7,7 @@ set -euo pipefail
 #
 # Usage:
 #   container-render/benchmark.sh
-#   RUNS=3 WAIT=5 container-render/benchmark.sh
+#   RUNS=3 WAIT=8 container-render/benchmark.sh
 #   CASES=hello RUNS=5 container-render/benchmark.sh
 #   RUN_ID=my-run CASES=btop container-render/benchmark.sh
 
@@ -16,7 +16,7 @@ RENDER_DIR="$ROOT_DIR/container-render"
 RUN_SH="$RENDER_DIR/run.sh"
 
 RUNS="${RUNS:-1}"
-WAIT="${WAIT:-5}"
+WAIT="${WAIT:-8}"
 CASES="${CASES:-hello,btop}"
 RUN_ID="${RUN_ID:-${STAMP:-$(python3 - <<'PY'
 from datetime import datetime, timezone
@@ -66,7 +66,7 @@ run_case() {
   local -a cmd
   case "$case_name" in
     hello)
-      cmd=(bash -lc 'printf "hello from container-render\\n"; sleep 5')
+      cmd=(bash -lc 'printf "hello from container-render\\n"; sleep 10')
       ;;
     btop)
       cmd=(btop)
