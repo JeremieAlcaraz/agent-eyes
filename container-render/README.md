@@ -66,6 +66,25 @@ The run directory is created with a microsecond UTC `RUN_ID` by default and is
 not overwritten unless `ALLOW_OVERWRITE=1` is set. See
 [`ARTIFACTS.md`](ARTIFACTS.md) for the full contract.
 
+## Async capture
+
+Use the async wrapper when you want the render to continue in the background and
+get the artifact paths immediately:
+
+```bash
+container-render/capture-async.sh
+RUN_ID=my-btop CASES=btop container-render/capture-async.sh
+```
+
+It prints `run_id`, `pid`, `status`, `out_root`, `summary`, `manifest`, and
+`async_log`, then returns without waiting for the container render to finish.
+Poll `status.env` to know when the run is `done` or `failed`:
+
+```bash
+source artifacts/container-render/baseline-my-btop/status.env
+echo "$status $exit_code $summary"
+```
+
 ## Metrics
 
 The container entrypoint prints inner timings:

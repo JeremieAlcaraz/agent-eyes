@@ -10,6 +10,8 @@
 artifacts/container-render/baseline-<run_id>/
 ├── manifest.env
 ├── summary.tsv
+├── status.env          # async runs only
+├── async.log           # async runs only
 ├── <case>-<run>.png
 └── <case>-<run>.log
 ```
@@ -34,6 +36,8 @@ ALLOW_OVERWRITE=1 RUN_ID=my-baseline container-render/benchmark.sh
 | `summary.tsv` | One row per capture with paths, timing metrics and image quality metrics. |
 | `<case>-<run>.png` | Screenshot captured from the virtual display. |
 | `<case>-<run>.log` | Raw output from `container-render/run.sh`, including inner metrics and host timing. |
+| `status.env` | Async status: `running`, `done`, or `failed`, with PID, exit code and paths. |
+| `async.log` | Async wrapper log containing the benchmark stdout/stderr and completion line. |
 
 ## Required summary columns
 
@@ -57,3 +61,24 @@ OUT_NAME=btop.png WAIT=5 container-render/run.sh -- btop
 ```
 
 Direct runs write to `artifacts/container-render/<OUT_NAME>` by default and may overwrite the same `OUT_NAME`. For repeatable or multi-run work, prefer `benchmark.sh` because it creates an isolated run directory and preserves logs plus summary metadata.
+
+## Async status
+
+`container-render/capture-async.sh` starts `benchmark.sh` in the background and returns the expected artifact paths immediately. It adds:
+
+```text
+status.env
+async.log
+```
+
+`status.env` uses schema `container-render-async-status-v1` and shell-escaped values. Relevant fields:
+
+```text
+status=running|done|failed
+pid=<background pid>
+exit_code=<benchmark exit code once finished>
+out_root=<run directory>
+summary=<summary.tsv path>
+manifest=<manifest.env path>
+async_log=<async.log path>
+```
