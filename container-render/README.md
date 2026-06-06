@@ -75,7 +75,7 @@ get the artifact paths immediately:
 container-render/capture-async.sh
 RUN_ID=my-btop CASES=btop container-render/capture-async.sh
 RUN_ID=my-command container-render/capture-async.sh -- btop
-ASYNC_CASE_NAME=my-shell RUN_ID=my-shell container-render/capture-async.sh -- bash -lc 'printf "hello\\n"; sleep 10'
+ASYNC_CASE_NAME=my-shell RUN_ID=demo-shell container-render/capture-async.sh -- bash -lc 'printf "hello\\n"; sleep 10'
 ```
 
 Without `--`, it runs benchmark `CASES`. With `-- <command>`, it captures that
