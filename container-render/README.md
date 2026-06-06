@@ -28,7 +28,7 @@ This builds `localhost/tmux-render:latest`, runs `btop`, captures a PNG into
 ## Run
 
 ```bash
-WAIT=8 container-render/run.sh -- btop
+WAIT=6 container-render/run.sh -- btop
 OUT_NAME=nvim.png WAIT=8 container-render/run.sh -- nvim --clean
 OUT_NAME=demo.png WAIT=8 container-render/run.sh -- bash -lc 'printf "hello\\n"; sleep 10'
 ```
@@ -44,7 +44,7 @@ render stack:
 
 ```bash
 container-render/benchmark.sh
-RUNS=3 WAIT=8 container-render/benchmark.sh
+RUNS=3 WAIT=6 container-render/benchmark.sh
 CASES=hello RUNS=5 container-render/benchmark.sh
 ```
 
@@ -52,8 +52,11 @@ It runs the `hello` and `btop` cases by default, writes PNGs and per-run logs
 under `artifacts/container-render/baseline-<run_id>/`, then prints a compact
 `summary.tsv` with host timings, in-container timings, and ImageMagick
 `image_mean`/`image_max` values. A run fails if the screenshot is fully black
-(`image_max=0`). The default `WAIT=8` is intentionally conservative for the
-baseline because shorter waits exposed fully black captures on this stack.
+(`image_max=0`). The default benchmark `WAIT=6` is the current fast-safe
+profile for `hello`/`btop`: it removes about two seconds from the previous
+conservative `WAIT=8` while keeping validated non-black captures in benchmark
+runs. Arbitrary command captures remain more conservative by default because
+shell/custom commands showed more startup variance.
 
 Artifact contract:
 
@@ -79,9 +82,9 @@ ASYNC_CASE_NAME=my-shell RUN_ID=demo-shell container-render/capture-async.sh -- 
 ```
 
 Without `--`, it runs benchmark `CASES`. With `-- <command>`, it captures that
-arbitrary command through `container-render/run.sh`. Async mode defaults to a
-conservative `WAIT=8`; short-lived commands must stay alive longer than the wait
-window to be visible.
+arbitrary command through `container-render/run.sh`. Async `CASES` mode defaults
+to `WAIT=6`; async command mode defaults to `WAIT=8`. Short-lived commands must
+stay alive longer than the wait window to be visible.
 
 Use `ASYNC_CASE_NAME` in command mode to choose the PNG/log basename. For
 example, `ASYNC_CASE_NAME=my-shell` produces `my-shell-1.png` and
@@ -97,6 +100,32 @@ running inside tmux:
 source artifacts/container-render/baseline-my-btop/status.env
 echo "$status $exit_code $summary"
 ```
+
+## Fast-safe profile
+
+The current profile is split by mode:
+
+- `WAIT=6` for benchmark/`CASES` captures and TUI commands like `btop`.
+- `WAIT=8` for arbitrary async command captures by default, because shell/custom
+  commands showed more startup variance.
+
+It was validated with:
+
+- `RUN_ID=perf-w6-benchmark WAIT=6 CASES=hello,btop RUNS=2 container-render/benchmark.sh`
+- `WAIT=6 container-render/capture-async.sh -- btop`
+- `WAIT=8 container-render/capture-async.sh -- bash -lc 'printf "hello\\n"; sleep 10'`
+
+Observed validated ranges on this machine:
+
+| Profile | Cases | container_total_ms | host_total_ms | image_max |
+|---|---|---:|---:|---:|
+| `WAIT=6` benchmark | `hello`, `btop` x2 | ~6290-6344 | ~7535-9689 | > 0 |
+| `WAIT=6` async command | `btop` | ~6439 | ~10033 | > 0 |
+| `WAIT=8` async command | shell | ~8370-8388 | ~22563-25956 | > 0 |
+
+`WAIT=8` remains the safer override for command captures or when the host is
+under heavy load. `WAIT=5` and lower have repeatedly produced black captures, so
+keep the non-black `image_max` guard enabled.
 
 ## Metrics
 

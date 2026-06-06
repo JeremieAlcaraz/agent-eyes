@@ -57,7 +57,7 @@ image_mean, image_max
 `container-render/run.sh` still supports direct one-off captures:
 
 ```bash
-OUT_NAME=btop.png WAIT=8 container-render/run.sh -- btop
+OUT_NAME=btop.png WAIT=6 container-render/run.sh -- btop
 ```
 
 Direct runs write to `artifacts/container-render/<OUT_NAME>` by default and may overwrite the same `OUT_NAME`. For repeatable or multi-run work, prefer `benchmark.sh` because it creates an isolated run directory and preserves logs plus summary metadata.
