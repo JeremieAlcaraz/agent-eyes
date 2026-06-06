@@ -75,7 +75,7 @@ get the artifact paths immediately:
 container-render/capture-async.sh
 RUN_ID=my-btop CASES=btop container-render/capture-async.sh
 RUN_ID=my-command container-render/capture-async.sh -- btop
-RUN_ID=my-shell container-render/capture-async.sh -- bash -lc 'printf "hello\\n"; sleep 10'
+ASYNC_CASE_NAME=my-shell RUN_ID=my-shell container-render/capture-async.sh -- bash -lc 'printf "hello\\n"; sleep 10'
 ```
 
 Without `--`, it runs benchmark `CASES`. With `-- <command>`, it captures that
@@ -83,9 +83,15 @@ arbitrary command through `container-render/run.sh`. Async mode defaults to a
 conservative `WAIT=8`; short-lived commands must stay alive longer than the wait
 window to be visible.
 
+Use `ASYNC_CASE_NAME` in command mode to choose the PNG/log basename. For
+example, `ASYNC_CASE_NAME=my-shell` produces `my-shell-1.png` and
+`my-shell-1.log` instead of a generic `bash-1.*`.
+
 It prints `run_id`, `pid`, `status`, `out_root`, `summary`, `manifest`, and
 `async_log`, then returns without waiting for the container render to finish.
-Poll `status.env` to know when the run is `done` or `failed`:
+Poll `status.env` to know when the run is `done` or `failed`. `exit_code` is the
+capture workflow exit code, not necessarily the real exit code of the command
+running inside tmux:
 
 ```bash
 source artifacts/container-render/baseline-my-btop/status.env

@@ -76,7 +76,7 @@ async.log
 ```text
 status=running|done|failed
 pid=<background pid>
-exit_code=<benchmark or command capture exit code once finished>
+exit_code=<capture workflow exit code once finished>
 mode=cases|command
 command=<shell-escaped command display, command mode only>
 out_root=<run directory>
@@ -84,3 +84,17 @@ summary=<summary.tsv path>
 manifest=<manifest.env path>
 async_log=<async.log path>
 ```
+
+`exit_code` is the capture workflow exit code: `0` means the capture produced a
+validated non-black screenshot, `3` means the screenshot was fully black, and
+other non-zero values come from the wrapper or render command. It is not a
+reliable application exit code for the command running inside tmux.
+
+In command mode, `ASYNC_CASE_NAME` overrides the default basename derived from
+the first command argument:
+
+```bash
+ASYNC_CASE_NAME=my-shell RUN_ID=demo container-render/capture-async.sh -- bash -lc 'printf "hello\n"; sleep 10'
+```
+
+This produces `my-shell-1.png` and `my-shell-1.log` in the run directory.

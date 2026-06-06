@@ -83,15 +83,7 @@ write_status running "" "" ""
 export RUN_ID OUT_ROOT ASYNC_LOG STATUS CREATED_UTC BENCHMARK RUN_SH MODE CMD_DISPLAY CMD_SLUG SUMMARY MANIFEST
 export CASES="${CASES:-hello,btop}"
 export RUNS="${RUNS:-1}"
-if [[ -z "${WAIT:-}" ]]; then
-  if [[ "$MODE" == "command" ]]; then
-    export WAIT=8
-  else
-    export WAIT=8
-  fi
-else
-  export WAIT
-fi
+export WAIT="${WAIT:-8}"
 export WIDTH="${WIDTH:-1400}"
 export HEIGHT="${HEIGHT:-900}"
 export KITTY_WIDTH="${KITTY_WIDTH:-1200}"
