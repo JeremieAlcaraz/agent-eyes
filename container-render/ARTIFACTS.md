@@ -62,6 +62,25 @@ OUT_NAME=btop.png WAIT=6 container-render/run.sh -- btop
 
 Direct runs write to `artifacts/container-render/<OUT_NAME>` by default and may overwrite the same `OUT_NAME`. For repeatable or multi-run work, prefer `benchmark.sh` because it creates an isolated run directory and preserves logs plus summary metadata.
 
+## Reading a completed run
+
+For a completed async run, agents should read files in this order:
+
+1. `status.env` — decide whether the run is `running`, `done`, or `failed`.
+2. `manifest.env` — confirm the intended parameters such as `wait`, dimensions and command.
+3. `summary.tsv` — find the PNG/log paths and verify `image_max > 0`.
+4. `<case>-<run>.png` — final screenshot artifact.
+5. `<case>-<run>.log` / `async.log` — debug timing or failure details.
+
+A minimal success check is:
+
+```bash
+source artifacts/container-render/baseline-<run_id>/status.env
+test "$status" = done
+test "$exit_code" = 0
+awk -F '\t' 'NR == 2 && $13 > 0 { ok=1 } END { exit ok ? 0 : 1 }' "$summary"
+```
+
 ## Async status
 
 `container-render/capture-async.sh` starts a capture in the background and returns the expected artifact paths immediately. Without `--`, it delegates to `benchmark.sh` and uses `CASES`. With `-- <command>`, it delegates directly to `run.sh` and captures that arbitrary command. It adds:

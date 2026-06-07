@@ -69,6 +69,51 @@ The run directory is created with a microsecond UTC `RUN_ID` by default and is
 not overwritten unless `ALLOW_OVERWRITE=1` is set. See
 [`ARTIFACTS.md`](ARTIFACTS.md) for the full contract.
 
+## Agent workflow end-to-end
+
+Use this path when an agent needs a screenshot without blocking the active user
+workflow:
+
+```bash
+WAIT=12 ASYNC_CASE_NAME=doc-demo RUN_ID=doc-demo \
+  container-render/capture-async.sh -- bash -lc 'printf "hello\\n"; sleep 15'
+```
+
+The wrapper returns immediately with the expected paths:
+
+```text
+run_id=doc-demo
+pid=<background-pid>
+status=.../artifacts/container-render/baseline-doc-demo/status.env
+out_root=.../artifacts/container-render/baseline-doc-demo
+summary=.../summary.tsv
+manifest=.../manifest.env
+async_log=.../async.log
+```
+
+Then poll and inspect the result:
+
+```bash
+source artifacts/container-render/baseline-doc-demo/status.env
+printf 'status=%s exit_code=%s\n' "$status" "$exit_code"
+
+# When status=done, inspect the capture metadata:
+column -t -s $'\t' artifacts/container-render/baseline-doc-demo/summary.tsv
+source artifacts/container-render/baseline-doc-demo/manifest.env
+printf 'wait=%s\n' "$wait"
+```
+
+Success criteria for agents:
+
+- `status=done`
+- `exit_code=0`
+- `manifest.env` records the intended `wait=<value>`
+- `summary.tsv` has `image_max > 0`
+- the PNG listed in `summary.tsv` exists and is visually useful
+
+If `status=failed` with `exit_code=3` or `image_max=0`, retry with a larger
+`WAIT` and/or make the command stay alive longer.
+
 ## Async capture
 
 Use the async wrapper when you want the render to continue in the background and
