@@ -32,7 +32,7 @@ ALLOW_OVERWRITE=1 RUN_ID=my-baseline container-render/benchmark.sh
 
 | File | Purpose |
 |---|---|
-| `manifest.env` | Run-level parameters: schema, run id, cases, run count, wait, dimensions, font size and summary path. Values are shell-escaped with `printf %q`. |
+| `manifest.env` | Run-level parameters: schema, run id, cases, run count, wait, dimensions, font size and summary path. Values are shell-escaped with `printf %q`. The `wait` field records the agent-chosen render wait for that run. |
 | `summary.tsv` | One row per capture with paths, timing metrics and image quality metrics. |
 | `<case>-<run>.png` | Screenshot captured from the virtual display. |
 | `<case>-<run>.log` | Raw output from `container-render/run.sh`, including inner metrics and host timing. |
@@ -50,7 +50,7 @@ xvfb_ms, tmux_ms, kitty_launch_ms, wait_ms, scrot_ms,
 image_mean, image_max
 ```
 
-`image_mean` and `image_max` come from ImageMagick `identify`. A fully black screenshot has `image_max=0` and is considered a failed capture.
+`image_mean` and `image_max` come from ImageMagick `identify`. A fully black screenshot has `image_max=0` and is considered a failed capture. If a command needs longer to render useful content, retry with a larger explicit `WAIT`; the chosen value is preserved in `manifest.env`.
 
 ## Direct render output
 

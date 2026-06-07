@@ -101,15 +101,41 @@ source artifacts/container-render/baseline-my-btop/status.env
 echo "$status $exit_code $summary"
 ```
 
+## Agent-driven WAIT strategy
+
+`WAIT` is an agent decision, not a fixed truth. Defaults are chosen to be useful
+starting points, but the right value depends on how long the target command takes
+to render useful content.
+
+Current defaults:
+
+- `WAIT=6` for benchmark/`CASES` captures and simple TUI commands like `btop`.
+- `WAIT=8` for arbitrary async command captures, because shell/custom commands
+  showed more startup variance.
+
+Suggested ranges:
+
+| Command type | Suggested `WAIT` | Notes |
+|---|---:|---|
+| Fast TUI like `btop` | 6-8s | Use `WAIT=6` first, raise if black/flaky. |
+| Simple shell text | 8-10s | The command must keep running long enough to be captured. |
+| Simple `nvim` | 10-15s | Allows terminal + editor UI to settle. |
+| Heavy TUI, plugins, LSP, bootstrap | 15-30s | Prefer explicit larger waits for first capture. |
+
+For command captures, make the command stay alive longer than the wait window:
+
+```bash
+WAIT=12 ASYNC_CASE_NAME=wait-doc RUN_ID=wait-doc \
+  container-render/capture-async.sh -- bash -lc 'printf "hello\\n"; sleep 15'
+```
+
+The chosen wait is recorded in `manifest.env` as `wait=<value>`. If a capture is
+fully black, the `image_max=0` guard fails the run so the agent can retry with a
+larger wait or a longer-lived command.
+
 ## Fast-safe profile
 
-The current profile is split by mode:
-
-- `WAIT=6` for benchmark/`CASES` captures and TUI commands like `btop`.
-- `WAIT=8` for arbitrary async command captures by default, because shell/custom
-  commands showed more startup variance.
-
-It was validated with:
+The current default profile was validated with:
 
 - `RUN_ID=perf-w6-benchmark WAIT=6 CASES=hello,btop RUNS=2 container-render/benchmark.sh`
 - `WAIT=6 container-render/capture-async.sh -- btop`
